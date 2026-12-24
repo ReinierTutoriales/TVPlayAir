@@ -116,7 +116,7 @@ class SessionService : Service() {
                 val config = MirrorConfig(mimeType, width, height, generationId, codecConfig)
                 latestMirrorConfig = config
                 if (opensProjection) {
-                    directPlayback = null
+                    clearDirectPlayback()
                     if (!mirrorProjectionActive) requestProjection()
                     mirrorProjectionActive = true
                 }
@@ -147,7 +147,7 @@ class SessionService : Service() {
                 if (directPlayback?.playbackId != playbackId) return
                 when (command) {
                     "stop" -> {
-                        directPlayback = null
+                        clearDirectPlayback()
                         cancelProjectionRequest()
                     }
                     "pause", "play" -> directPlayback = directPlayback?.withPlaybackIntent(command)
@@ -347,7 +347,7 @@ class SessionService : Service() {
             synchronized(callbackLock) {
                 if (callback?.asBinder() != source.asBinder()) return
                 if (directPlayback?.playbackId == playbackId) {
-                    directPlayback = null
+                    clearDirectPlayback()
                     cancelProjectionRequest()
                 }
             }
@@ -433,6 +433,13 @@ class SessionService : Service() {
             Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=startup event=receiver_state state=$availability")
             runCatching { callback?.onReceiverAvailability(availability.ordinal) }
         }
+    }
+
+    /** Call with [callbackLock] held. */
+    private fun clearDirectPlayback() {
+        directPlayback = null
+        // Only audio that was already open must prove that it is wanted. New audio shows at once.
+        if (activeAudioGeneration == null) audioSuperseded = false
     }
 
     private fun sendAudioControlsAvailability(target: ITvPlayCallback) {

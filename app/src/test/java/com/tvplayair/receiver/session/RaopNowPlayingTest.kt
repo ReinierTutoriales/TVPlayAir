@@ -154,4 +154,18 @@ class RaopNowPlayingTest {
         session.track(phone, 4_410_000L, RaopTrack("Third", null, null))
         assertNull(shown?.progress)
     }
+
+    @Test
+    fun anUnreadableCoverOfANewItemRemovesThePreviousOne() {
+        var shown: RaopNowPlaying? = null
+        val session = RaopNowPlayingSession { shown = it }
+        val phone = Any()
+        session.activate(phone)
+        session.track(phone, 100L, RaopTrack("First", null, null))
+        session.artwork(phone, 100L, byteArrayOf(1), session.beginArtwork(phone, 100L))
+
+        session.artwork(phone, 200L, null, session.beginArtwork(phone, 200L))
+        assertNull(shown?.artwork)
+        assertNull(shown?.track)
+    }
 }

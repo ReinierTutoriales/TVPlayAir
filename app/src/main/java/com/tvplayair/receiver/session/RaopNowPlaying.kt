@@ -99,6 +99,7 @@ internal class RaopNowPlayingSession(
     private var trackTimestampUnconfirmed = false
     private var itemGeneration = 0L
     private var current = RaopNowPlaying()
+    private var shown: RaopNowPlaying? = null
     // What was shown before the last FLUSH, until the sender describes what plays now.
     private var beforeFlush: RaopNowPlaying? = null
     private var itemLengthMs: Long? = null
@@ -125,7 +126,7 @@ internal class RaopNowPlayingSession(
         if (progress?.running == true) {
             // Pause and seek both start with FLUSH. New progress restarts the clock.
             current = current.copy(progress = progress.pausedAt(nowMs()))
-            publish(current)
+            show(current)
         }
         beforeFlush = current
     }
@@ -146,7 +147,7 @@ internal class RaopNowPlayingSession(
         val progress = if (length < 1_000L) null
             else RaopProgress(range.positionMs, length, updatedAtMs = nowMs(), running = true)
         current = current.copy(progress = progress)
-        publish(current)
+        show(current)
     }
 
     @Synchronized
@@ -160,7 +161,7 @@ internal class RaopNowPlayingSession(
         progressRange = null
         current = RaopNowPlaying(remote = remote)
         onActivated()
-        publish(current)
+        show(current)
     }
 
     @Synchronized
@@ -182,7 +183,7 @@ internal class RaopNowPlayingSession(
         )
         if (current == next) return
         current = next
-        publish(current)
+        show(current)
     }
 
     @Synchronized
@@ -192,22 +193,21 @@ internal class RaopNowPlayingSession(
         artwork: ByteArray?,
         expectedItemGeneration: Long? = null
     ) {
-        val before = current
         if (owner !== source ||
             (expectedItemGeneration != null && expectedItemGeneration != itemGeneration) ||
             (at != null && trackTimestampUnconfirmed && at == timestamp) ||
             !advance(at)
         ) return
-        if (current === before && current.artwork.contentEquals(artwork)) return
+        if (current === shown && current.artwork.contentEquals(artwork)) return
         current = current.copy(artwork = artwork)
-        publish(current)
+        show(current)
     }
 
     @Synchronized
     fun updateRemote(source: Any, remote: RaopRemote) {
         if (owner !== source || current.remote == remote) return
         current = current.copy(remote = remote)
-        publish(current)
+        show(current)
     }
 
     @Synchronized
@@ -236,7 +236,12 @@ internal class RaopNowPlayingSession(
         itemLengthMs = null
         progressRange = null
         current = RaopNowPlaying()
-        publish(null)
+        show(null)
+    }
+
+    private fun show(metadata: RaopNowPlaying?) {
+        shown = metadata
+        publish(metadata)
     }
 
     private fun advance(at: Long?): Boolean {
