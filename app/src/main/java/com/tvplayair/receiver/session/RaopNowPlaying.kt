@@ -75,8 +75,8 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
     private var trackTimestampUnconfirmed = false
     private var itemGeneration = 0L
     private var current = RaopNowPlaying()
-    // From a FLUSH until the sender describes what plays now.
-    private var awaitingItem = false
+    // What was shown before the last FLUSH, until the sender describes what plays now.
+    private var beforeFlush: RaopNowPlaying? = null
     private var itemLength: Long? = null
 
     @Synchronized
@@ -89,7 +89,7 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         // The next app can restart its clock below the previous one on the same session.
         timestamp = null
         trackTimestampUnconfirmed = false
-        awaitingItem = true
+        beforeFlush = current
     }
 
     /** [length] is the item duration in RTP units. */
@@ -99,8 +99,8 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         val previous = itemLength
         itemLength = length
         // After a seek the length is the same. Another item without a title must not keep the old one.
-        if (!awaitingItem || previous == null || abs(length - previous) <= RTP_UNITS_PER_SECOND) return
-        awaitingItem = false
+        if (beforeFlush == null || previous == null || abs(length - previous) <= RTP_UNITS_PER_SECOND) return
+        beforeFlush = null
         current = RaopNowPlaying(remote = current.remote)
         publish(current)
     }
@@ -111,7 +111,7 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         timestamp = null
         trackTimestampUnconfirmed = false
         itemGeneration++
-        awaitingItem = false
+        beforeFlush = null
         itemLength = null
         current = RaopNowPlaying(remote = remote)
         onActivated()
@@ -123,10 +123,12 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         if (owner !== source || !advance(at)) return
         if (at == null && timestamp != null && current.track != track) trackTimestampUnconfirmed = true
         if (at != null) trackTimestampUnconfirmed = false
-        awaitingItem = false
+        // advance() drops the cover, and a seek may repeat only the title.
+        val sameItemArtwork = beforeFlush?.takeIf { it.track == track }?.artwork
+        beforeFlush = null
         val next = current.copy(
             track = track,
-            artwork = current.artwork.takeIf { current.track == null || current.track == track },
+            artwork = current.artwork.takeIf { current.track == null || current.track == track } ?: sameItemArtwork,
             remote = remote ?: current.remote
         )
         if (current == next) return
@@ -181,7 +183,7 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         owner = null
         timestamp = null
         trackTimestampUnconfirmed = false
-        awaitingItem = false
+        beforeFlush = null
         itemLength = null
         current = RaopNowPlaying()
         publish(null)
