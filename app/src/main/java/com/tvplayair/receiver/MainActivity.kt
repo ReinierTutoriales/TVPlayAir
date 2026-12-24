@@ -380,6 +380,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (sharedMemoryReady) {
                     audioConsumer.start(generationId)
                 }
+                if (!screenStarted && directPlaybackId == 0L) handOffAudio()
             }
 
             override fun onAudioStreamStopped(generationId: Int) {
@@ -425,13 +426,24 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     override fun onStart() {
         super.onStart()
         if (audioHandedOff) {
-            AudioContinuityService.claim()
             audioHandedOff = false
-            sessionConnection.replaceListener(sessionListener, replay = true)
+            if (AudioContinuityService.claim() != null) {
+                sessionConnection.replaceListener(sessionListener, replay = true)
+            } else {
+                // The service closes the connection when the music ends in the background.
+                reopenSessionConnection()
+            }
         }
         screenStarted = true
         sessionConnection.setProjectionVisible(true)
         if (directPlaybackId != 0L) publishDirectPlayback()
+    }
+
+    private fun reopenSessionConnection() {
+        sessionListener.onSharedMemoryDetached()
+        sessionConnection = SessionConnection(this, sessionListener)
+        pushAdvertisingConfig(overlayState)
+        sessionConnection.connect()
     }
 
     override fun onResume() {
@@ -444,12 +456,16 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         screenStarted = false
         dismissPlaybackControls()
         sessionConnection.setProjectionVisible(false)
-        if (overlayState.audioProjectionActive && directPlaybackId == 0L) {
-            audioHandedOff = AudioContinuityService.retain(
-                this, sessionConnection, audioConsumer, overlayState.audioGeneration
-            )
-        }
+        if (overlayState.audioProjectionActive && directPlaybackId == 0L) handOffAudio()
         super.onStop()
+    }
+
+    /** Without a foreground service, Android can freeze this process while music plays. */
+    private fun handOffAudio() {
+        if (audioHandedOff) return
+        audioHandedOff = AudioContinuityService.retain(
+            this, sessionConnection, audioConsumer, overlayState.audioGeneration
+        )
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
