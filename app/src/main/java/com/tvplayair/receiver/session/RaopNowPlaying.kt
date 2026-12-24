@@ -125,6 +125,9 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
     }
 
     @Synchronized
+    fun isOwner(source: Any): Boolean = owner === source
+
+    @Synchronized
     fun withOwner(source: Any, action: () -> Unit) {
         if (owner === source) action()
     }

@@ -41,7 +41,7 @@ class AirPlayDirectHttpServer(
         private const val TAG = "AirPlayDirectHttpServer"
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
         private const val CLIENT_SO_TIMEOUT_MS = 30_000
-        private const val EVENT_ACK_TIMEOUT_MS = 5_000
+        private const val EVENT_ACK_TIMEOUT_MS = 30_000
         private const val FCUP_TIMEOUT_MS = 8_000L
     }
 
@@ -198,6 +198,7 @@ class AirPlayDirectHttpServer(
     }
 
     private fun handleClient(client: Socket) {
+        enableSenderKeepAlive(client)
         client.use { sock ->
             newConnectionCrypto().use { crypto ->
                 handleHttpConnection(sock, BufferedInputStream(sock.getInputStream()), crypto)
@@ -234,7 +235,7 @@ class AirPlayDirectHttpServer(
                         keepIdleConnection = {
                             // A locked or paused iPhone can stay silent while the TV keeps playing.
                             running.get() && (mirrorReceiver.hasRecentVideo(crypto) ||
-                                (latestControlSocket === sock && playbackEvents.isPlayingFor(peer)))
+                                (latestControlSocket === sock && playbackEvents.isSessionOpenFor(peer)))
                         }
                     )?.toString(StandardCharsets.UTF_8)
                     ?: break

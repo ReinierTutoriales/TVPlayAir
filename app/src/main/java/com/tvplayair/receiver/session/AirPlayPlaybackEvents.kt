@@ -213,7 +213,9 @@ internal class AirPlayPlaybackEvents(
         if (activeSession != null && playbackId == id && !stopRequested) action() else null
 
     @Synchronized
-    fun isPlayingFor(peer: String): Boolean = activeSession?.peer == peer && !stopRequested
+    fun isSessionOpenFor(peer: String): Boolean =
+        (activeSession?.peer == peer && !stopRequested) ||
+            channel?.key?.peer == peer || standbyChannel?.key?.peer == peer
 
     @Synchronized
     fun reverseSignal(id: Long): CompletableFuture<Unit>? = withPlayback(id) { reverseReady }

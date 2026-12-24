@@ -152,6 +152,7 @@ internal class RaopRtspServer(
 
     private fun handleSession(client: Socket) {
         activeSockets.add(client)
+        enableSenderKeepAlive(client)
         try {
             client.use { socket ->
                 connectionCrypto().use { crypto ->
@@ -179,8 +180,9 @@ internal class RaopRtspServer(
             while (running.get()) {
                 val headerText = pendingHeader ?: readRtspControlHeader(input, MAX_HEADER_BYTES) {
                     val keepControl = running.get() && (mirrorReceiver?.hasRecentVideo(source) == true ||
-                        audioReceiver.hasRecentAudio(source))
-                    if (keepControl) Log.i(TAG, "RTSP control idle while its media transport is active")
+                        // Paused music sends nothing. Closing here loses the route on the iPhone.
+                        nowPlaying.isOwner(source))
+                    if (keepControl) Log.i(TAG, "RTSP control idle while its media session is open")
                     keepControl
                 }?.toString(StandardCharsets.UTF_8)
                 if (headerText == null) {
