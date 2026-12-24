@@ -1,6 +1,7 @@
 package com.tvplayair.receiver.session
 
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 data class RaopTrack(val title: String?, val artist: String?, val album: String?)
 
@@ -48,6 +49,15 @@ internal object RaopMetadataParser {
         return RaopTrack(title, artist, album)
     }
 
+    /** Item duration from "progress: start/current/end", in RTP units that wrap at 32 bits. */
+    fun progressLength(body: String): Long? {
+        val values = body.lineSequence()
+            .firstOrNull { it.substringBefore(':').trim().equals("progress", ignoreCase = true) }
+            ?.substringAfter(':')?.split('/')?.map { it.trim().toLongOrNull() ?: return null }
+            ?.takeIf { it.size == 3 } ?: return null
+        return (values[2] - values[0]) and 0xFFFF_FFFFL
+    }
+
     fun timestamp(rtpInfo: String?): Long? = rtpInfo?.split(';', ',')
         ?.firstOrNull { it.substringBefore('=').trim().equals("rtptime", ignoreCase = true) }
         ?.substringAfter('=')?.trim()?.toLongOrNull()?.takeIf { it in 0..0xFFFF_FFFFL }
@@ -57,12 +67,17 @@ internal object RaopMetadataParser {
         ?.substringAfter('=')?.trim()?.toIntOrNull()?.takeIf { it in 0..0xFFFF }
 }
 
+private const val RTP_UNITS_PER_SECOND = 44_100L
+
 internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> Unit) {
     private var owner: Any? = null
     private var timestamp: Long? = null
     private var trackTimestampUnconfirmed = false
     private var itemGeneration = 0L
     private var current = RaopNowPlaying()
+    // From a FLUSH until the sender describes what plays now.
+    private var awaitingItem = false
+    private var itemLength: Long? = null
 
     @Synchronized
     fun itemGenerationFor(source: Any): Long? = itemGeneration.takeIf { owner === source }
@@ -71,6 +86,23 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
     fun onFlush(source: Any) {
         if (owner !== source) return
         itemGeneration++
+        // The next app can restart its clock below the previous one on the same session.
+        timestamp = null
+        trackTimestampUnconfirmed = false
+        awaitingItem = true
+    }
+
+    /** [length] is the item duration in RTP units. */
+    @Synchronized
+    fun progress(source: Any, length: Long) {
+        if (owner !== source) return
+        val previous = itemLength
+        itemLength = length
+        // After a seek the length is the same. Another item without a title must not keep the old one.
+        if (!awaitingItem || previous == null || abs(length - previous) <= RTP_UNITS_PER_SECOND) return
+        awaitingItem = false
+        current = RaopNowPlaying(remote = current.remote)
+        publish(current)
     }
 
     @Synchronized
@@ -79,6 +111,8 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         timestamp = null
         trackTimestampUnconfirmed = false
         itemGeneration++
+        awaitingItem = false
+        itemLength = null
         current = RaopNowPlaying(remote = remote)
         onActivated()
         publish(current)
@@ -89,6 +123,7 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         if (owner !== source || !advance(at)) return
         if (at == null && timestamp != null && current.track != track) trackTimestampUnconfirmed = true
         if (at != null) trackTimestampUnconfirmed = false
+        awaitingItem = false
         val next = current.copy(
             track = track,
             artwork = current.artwork.takeIf { current.track == null || current.track == track },
@@ -146,6 +181,8 @@ internal class RaopNowPlayingSession(private val publish: (RaopNowPlaying?) -> U
         owner = null
         timestamp = null
         trackTimestampUnconfirmed = false
+        awaitingItem = false
+        itemLength = null
         current = RaopNowPlaying()
         publish(null)
     }

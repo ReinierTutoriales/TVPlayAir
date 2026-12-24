@@ -465,7 +465,11 @@ internal class RaopRtspServer(
                             }
                         }
                     }
-                    "text/parameters", null -> nowPlaying.withOwner(source) { updateVolume(request.body) }
+                    "text/parameters", null -> {
+                        nowPlaying.withOwner(source) { updateVolume(request.body) }
+                        RaopMetadataParser.progressLength(String(request.body, StandardCharsets.UTF_8))
+                            ?.let { nowPlaying.progress(source, it) }
+                    }
                 }
                 output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
             }

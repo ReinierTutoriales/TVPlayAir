@@ -235,7 +235,7 @@ Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al busc
 
 ## Cambios entre apps y bloqueo del iPhone, 2026-12-24
 
-**Regla:** en el TV manda lo último que suena. **Implementado**, con validación en el TV **pendiente** (puertas 19 a 22).
+**Regla:** en el TV manda lo último que suena, sea cual sea la app o el navegador que lo envía. **Implementado**, con validación en el TV **pendiente** (puertas 19 a 22).
 
 | Fallo encontrado | Corrección |
 |---|---|
@@ -245,5 +245,6 @@ Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al busc
 | Con la música en pausa y el iPhone bloqueado, el control se cerraba a los 30 s | La sesión dueña del audio no caduca por silencio |
 | Entre dos vídeos, el control se cerraba a los 30 s aunque la app siguiera conectada | Se mantiene mientras siga abierto el canal inverso |
 | Un evento sin confirmar en 5 s cerraba el canal inverso y dejaba a YouTube sin listas HLS | 30 s |
+| Al cambiar de app dentro de la misma sesión de audio, el título nuevo se descartaba si su reloj RTP era menor, y seguía el anterior | `FLUSH` acepta un reloj nuevo; un elemento sin título borra el anterior |
 
 Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos). Los umbrales de `AudioTakeover` son una estimación; ajustarlos con registros de `event=takeover` en el TV.
