@@ -185,6 +185,9 @@ class AirPlayDirectHttpServer(
                         handleClient(client)
                     } catch (error: IOException) {
                         Log.i(TAG, "AirPlay connection ended (${error.javaClass.simpleName})")
+                    } catch (error: RuntimeException) {
+                        // One malformed request must not take down the whole :session process.
+                        Log.e(TAG, "AirPlay connection failed", error)
                     }
                 }
             } catch (_: RejectedExecutionException) {

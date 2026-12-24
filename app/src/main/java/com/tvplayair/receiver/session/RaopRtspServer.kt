@@ -254,6 +254,10 @@ internal class RaopRtspServer(
                 else -> "rtsp_io_error"
             }
             Log.i(TAG, "RTSP connection ended for $peer (${error.javaClass.simpleName})")
+        } catch (error: RuntimeException) {
+            // One malformed request must not take down the whole :session process.
+            endReason = "rtsp_internal_error"
+            Log.e(TAG, "RTSP connection failed for $peer", error)
         } finally {
             endControlSession(source, endReason)
         }
