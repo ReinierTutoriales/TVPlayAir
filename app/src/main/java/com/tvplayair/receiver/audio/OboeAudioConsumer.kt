@@ -17,6 +17,7 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
     companion object {
         private const val TAG = "OboeAudioConsumer"
         private const val SENDER_STOP_AUDIO_RESUME_DELAY_MS = 850L
+        private const val OUTPUT_CHECK_INTERVAL_MS = 2_000L
         const val MIN_OFFSET_MS = -200
         const val MAX_OFFSET_MS = 200
 
@@ -39,6 +40,19 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
         setPausedForExternalPlayer(false)
     }
     private var resumeScheduled = false
+
+    // Oboe reopens the stream once after a route change. HDMI can take longer to come back.
+    private val outputCheck = object : Runnable {
+        override fun run() {
+            if (!active) return
+            if (hasFocus && !pausedForExternalPlayer && !nativeIsRunning()) {
+                Log.w(TAG, "Oboe output is down; reopening it")
+                interruptedGeneration = currentGenerationId
+                startOutput()
+            }
+            mainHandler.postDelayed(this, OUTPUT_CHECK_INTERVAL_MS)
+        }
+    }
 
     override fun resumeAfterSenderStop() {
         if (!active) {
@@ -92,6 +106,8 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
     fun start(generationId: Int = currentGenerationId): Boolean {
         currentGenerationId = generationId
         active = true
+        mainHandler.removeCallbacks(outputCheck)
+        mainHandler.postDelayed(outputCheck, OUTPUT_CHECK_INTERVAL_MS)
         if (resumeScheduled) {
             cancelScheduledResume()
             pausedForExternalPlayer = false
@@ -107,6 +123,7 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
     override fun stop() {
         Log.i(TAG, "stop(gen=$currentGenerationId)")
         active = false
+        mainHandler.removeCallbacks(outputCheck)
         interruptedGeneration = null
         if (resumeScheduled) setPausedForExternalPlayer(false)
         nativeStop()

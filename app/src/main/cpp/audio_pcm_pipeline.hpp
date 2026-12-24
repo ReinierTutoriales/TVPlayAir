@@ -83,6 +83,11 @@ public:
         RenderAnchor timing;
 
         if (muted_.load(std::memory_order_relaxed)) {
+            // The sender keeps streaming. Drop its audio so playback resumes at the live position.
+            ring.discardPending();
+            packetFrameOffset_ = 0;
+            packetFrameCount_ = 0;
+            prebuffering_ = true;
             std::memset(out, 0, static_cast<size_t>(numFrames) * kAudioBytesPerFrame);
             return {};
         }

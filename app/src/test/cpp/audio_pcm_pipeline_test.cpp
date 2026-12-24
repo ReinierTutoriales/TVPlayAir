@@ -237,15 +237,18 @@ static void testMuteAndDuck() {
     std::array<int16_t, 64 * kAudioChannels> out{};
     out.fill(-1);
 
-    // Muted: outputs silence without consuming ring packet.
+    // Muted: outputs silence and drops the live PCM, so no stale backlog survives.
     pipeline.setMuted(true);
     pipeline.render(ring, out.data(), 64);
     for (int16_t s : out) assert(s == 0);
     assert(pipeline.underrunCount() == 0);
+    assert(ring.fillPercent() == 0);
 
-    // Unmuted + ducked: consumes packet attenuated by >> 2 (400 >> 2 == 100).
+    // Unmuted + ducked: plays only PCM received afterwards, attenuated by >> 2 (400 >> 2 == 100).
     pipeline.setMuted(false);
     pipeline.setDucked(true);
+    assert(ring.writePacket(pcm.data(), static_cast<uint32_t>(pcm.size() * sizeof(int16_t)), 1)
+           == RingResult::Ok);
     pipeline.render(ring, out.data(), 64);
     for (int16_t s : out) assert(s == 100);
     assert(pipeline.underrunCount() == 0);
