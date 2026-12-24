@@ -22,6 +22,7 @@ import com.tvplayair.receiver.session.SessionEventListener
 class AudioContinuityService : Service() {
     private var ownsHandoff = false
     private var ownedHandoffId = 0L
+    private var inForeground = false
 
     private val listener = object : SessionEventListener {
         override fun onSharedMemoryReady(generationId: Int, activeDirectPlaybackId: Long) {
@@ -63,6 +64,9 @@ class AudioContinuityService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android kills the app if a service started with startForegroundService() stops
+        // before calling startForeground(), even when the handoff is already obsolete.
+        promoteToForeground()
         val requestedHandoffId = intent?.getLongExtra(EXTRA_HANDOFF_ID, 0L) ?: 0L
         if (intent?.action != ACTION_HOST || requestedHandoffId == 0L ||
             requestedHandoffId != handoffId || connection == null || consumer == null
@@ -70,6 +74,14 @@ class AudioContinuityService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        ownedHandoffId = requestedHandoffId
+        ownsHandoff = true
+        connection?.replaceListener(listener, replay = true)
+        return START_NOT_STICKY
+    }
+
+    private fun promoteToForeground() {
+        if (inForeground) return
         val channelId = "tvplayair_audio_continuity"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -87,10 +99,7 @@ class AudioContinuityService : Service() {
             .setOngoing(true)
             .build()
         startForeground(1002, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        ownedHandoffId = requestedHandoffId
-        ownsHandoff = true
-        connection?.replaceListener(listener, replay = true)
-        return START_NOT_STICKY
+        inForeground = true
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -150,7 +159,8 @@ class AudioContinuityService : Service() {
             val audio = consumer ?: return null
             handoffId++
             running?.ownsHandoff = false
-            running?.stopSelf()
+            // Before startForeground(), leave the stop to the pending onStartCommand().
+            running?.takeIf { it.inForeground }?.stopSelf()
             connection = null
             consumer = null
             audioGeneration = null
