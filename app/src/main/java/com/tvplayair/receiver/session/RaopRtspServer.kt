@@ -672,9 +672,9 @@ internal class RaopRtspServer(
             mapOf("dataPort" to AirPlayMirrorStreamReceiver.DEFAULT_MIRROR_PORT.toLong(), "type" to 110L)
         }
         96L -> { // AirPlay Audio stream
-            val sampleRate = (stream["sr"] as? Long)?.toInt() ?: PcmResampler.TARGET_SAMPLE_RATE
+            val sampleRate = airPlayStreamNumber(stream, "sr", SAMPLE_RATES, PcmResampler.TARGET_SAMPLE_RATE)
             val ct = (stream["ct"] as? Long)?.toInt() ?: 8
-            val spf = (stream["spf"] as? Long)?.toInt() ?: 480
+            val spf = airPlayStreamNumber(stream, "spf", 1L..4_096L, 480)
             val shk = (stream["shk"] as? ByteArray)?.takeIf { it.size >= 16 }?.copyOfRange(0, 16)
             val rawKey = source.fairplayAesKey ?: shk
             val ecdhSecret = source.pairing.sharedSecret
@@ -771,6 +771,12 @@ internal fun airPlaySetupStreams(plist: Map<*, *>?): List<Map<*, *>> =
         .filter { it["type"] == 96L || it["type"] == 110L }
         .distinctBy { it["type"] }
 
+
+private val SAMPLE_RATES = PcmResampler.MIN_SOURCE_SAMPLE_RATE.toLong()..192_000L
+
+/** These values size the audio buffers, so one that no sender uses must not reach the decoder. */
+internal fun airPlayStreamNumber(stream: Map<*, *>, key: String, range: LongRange, default: Int): Int =
+    (stream[key] as? Long)?.takeIf { it in range }?.toInt() ?: default
 
 internal enum class AirPlayTeardownScope { AUDIO, MIRROR, SESSION }
 

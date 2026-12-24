@@ -185,7 +185,7 @@ object AirPlayHttpRequestParser {
             if (eqIdx <= 0) continue
             val key = pair.substring(0, eqIdx).trim()
             if (key.equals(paramName, ignoreCase = true)) {
-                return pair.substring(eqIdx + 1).trim().toDoubleOrNull()
+                return pair.substring(eqIdx + 1).trim().toDoubleOrNull()?.takeIf(Double::isFinite)
             }
         }
         return null
