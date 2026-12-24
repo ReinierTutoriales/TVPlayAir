@@ -298,8 +298,14 @@ internal class RaopRtspServer(
                 }
             }
             "ANNOUNCE" -> {
-                source.announcedAudioSdp = String(request.body, StandardCharsets.UTF_8)
-                output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
+                val sdp = String(request.body, StandardCharsets.UTF_8)
+                if (parseAnnouncedAudio(sdp).needsRsaKey) {
+                    Log.w(TAG, "-> ANNOUNCE 406: RSA audio keys are not supported")
+                    output.write(RtspMessageParser.formatResponse(406, "Not Acceptable", cseq))
+                } else {
+                    source.announcedAudioSdp = sdp
+                    output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
+                }
             }
             "POST" -> {
                 when {
@@ -368,7 +374,7 @@ internal class RaopRtspServer(
                             null
                         } else {
                             val started = startAudioTransport(source, request, peer, transport.controlPort) {
-                                source.announcedAudioSdp?.let(::configureFromSdp)
+                                source.announcedAudioSdp?.let { configureFromSdp(source, it) }
                             }
                             if (started) {
                                 RtspMessageParser.formatAudioSetupTransport(
@@ -707,15 +713,20 @@ internal class RaopRtspServer(
         else -> null
     }
 
-    private fun configureFromSdp(sdp: String) {
-        val lower = sdp.lowercase(Locale.US)
-        val codec = when {
-            lower.contains("aac-eld") || lower.contains("mpeg4-generic") -> RaopAudioCodec.AAC_ELD
-            lower.contains("l16/44100") -> RaopAudioCodec.PCM_L16_44K1
-            else -> RaopAudioCodec.PCM_L16_48K
+    private fun configureFromSdp(source: AirPlayConnectionCrypto, sdp: String) {
+        val audio = parseAnnouncedAudio(sdp)
+        val key = audio.fairPlayKey?.let(source.fairPlay::decryptKey)
+        val pairedKey = source.pairing.sharedSecret?.takeIf { it.size >= 16 }?.let { secret ->
+            key?.let { AirPlayPairingSession.sha512Trunc16(it, secret) }
         }
-        val rate = if (lower.contains("/44100")) 44100 else PcmResampler.TARGET_SAMPLE_RATE
-        audioReceiver.configureSession(codec = codec, sampleRate = rate)
+        audioReceiver.configureSession(
+            codec = audio.codec,
+            sampleRate = audio.sampleRate,
+            sessionAesKey = key,
+            sessionAesIv = audio.aesIv,
+            samplesPerFrame = audio.samplesPerFrame,
+            alternateAesKey = pairedKey
+        )
     }
 
     private fun readExact(input: BufferedInputStream, length: Int): ByteArray {

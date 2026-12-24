@@ -40,6 +40,7 @@ class MdnsTxtRecordsTest {
         assertEquals("44100", raop["sr"])
         assertEquals("16", raop["ss"])
         assertEquals("2", raop["ch"])
+        assertEquals("0,1,2,3", raop["cn"])
         assertEquals("AppleTV3,2", raop["am"])
         assertEquals("0x5A7FFFF3,0x41C", raop["ft"])
         assertEquals(64, raop["pk"]?.length)
