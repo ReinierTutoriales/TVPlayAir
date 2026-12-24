@@ -29,3 +29,7 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **12. Long idle sender** | Locking the iPhone for over 30 s during music or direct video keeps playback and controls alive | `PENDING` | |
 | **13. Resume position** | Sending a video already in progress starts at the iPhone position | `PENDING` | |
 | **14. Leave and return during music** | Pressing Home and reopening TVPlayAir quickly keeps music playing without a crash | `PENDING` | |
+| **15. Music ends in background** | Press Home during music, stop it on the iPhone, reopen TVPlayAir and send a video: it plays | `PENDING` | |
+| **16. Remote-only navigation** | Settings open from standby and music, every row is reachable, Back closes, focus is always visible | `PENDING` | |
+| **17. Display mode change** | HDR or refresh-rate switch, or connecting a remote, does not restart playback | `PENDING` | |
+| **18. Held seek** | Holding left or right on the timeline moves smoothly and seeks once on release | `PENDING` | |

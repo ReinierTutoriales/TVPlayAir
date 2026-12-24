@@ -212,3 +212,23 @@ Todo lo siguiente está **implementado**. La validación en el TV está **pendie
 Referencias: [UxPlay](https://github.com/FDH2/UxPlay) para claves y bits de AirPlay, que Apple no documenta públicamente · [errores de Media3](https://developer.android.com/media/media3/exoplayer/troubleshooting) · [ventana de directo](https://developer.android.com/media/media3/exoplayer/live-streaming) · [servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/launch) · [estados de MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
 
 No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el bit Screen. Si desaparece, revertir solo ese cambio.
+
+## Auditoría de interfaz y ciclo de vida, 2026-12-24
+
+**Implementado**, con validación en el TV **pendiente** (puertas 15 a 18).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| Al salir con música y terminar esta en segundo plano, el servicio cerraba la conexión. Al volver, la app quedaba sin recibir nada | Se abre una conexión nueva al volver |
+| Un cambio de HDR, resolución, tema o mando recreaba la pantalla durante la reproducción | `MainActivity` gestiona esos cambios sin recrearse |
+| La música que empezaba con la app en segundo plano no tenía servicio en primer plano | Se transfiere al servicio de audio |
+| Ajustes y espera pedían el foco antes de crear el botón | El foco se pide junto al elemento |
+| Mantener izquierda o derecha enviaba un salto por cada repetición | Los pasos se suman y se envía un solo salto |
+| El vídeo se cancelaba a los 15 s, menos que su propio tiempo de lectura con reintentos | 30 s, con indicador de carga y aviso si falla |
+| Avance y retroceso rápido no terminaban al soltar la tecla, y las teclas mantenidas repetían órdenes al iPhone | Se envía `playresume` al soltar y una sola orden por pulsación |
+| La telemetría hacía llamadas síncronas desde el hilo de interfaz | Binder `oneway` |
+| El APK de CI ejecutaba el audio nativo sin optimizar y en modo depurable | Compilación nativa `RelWithDebInfo` y APK no depurable salvo `-PtvplayairDebuggable` |
+
+La interfaz usa componentes de TV Material 3: panel lateral de ajustes con `ListItem` y `Switch`, iconos [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0), márgenes de 5 % y botones de ±10 s. Referencias: [diseño para TV](https://developer.android.com/design/ui/tv/guides/styles/layouts) · [navegación](https://developer.android.com/training/tv/start/navigation).
+
+Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al buscar tras un cambio de calidad. Actualizar cuando sea estable.

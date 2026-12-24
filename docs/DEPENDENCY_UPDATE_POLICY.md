@@ -32,7 +32,9 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 Excepciones, por revisar en la próxima actualización:
 
 - Kotlin sigue en 2.4.21. La versión 2.5.0 se publicó el 2 de diciembre de 2026 y cambia el compilador y el plugin de Compose, por lo que requiere un cambio propio. [Versiones de Kotlin](https://kotlinlang.org/docs/releases.html)
-- TV Material 1.1.0, NDK 30.0.16248370 y CMake 4.1.2 se mantienen. No se comprobó si existe una versión posterior.
+- TV Material 1.1.0 es la última publicada. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/tv)
+- Media3 1.12.0 sigue en RC. Trae correcciones de HLS pertinentes; actualizar cuando sea estable.
+- NDK 30.0.16248370 y CMake 4.1.2 se mantienen. No se comprobó si existe una versión posterior.
 - No se revisaron las CVE de las dependencias transitivas.
 
 ## Condición de cierre
