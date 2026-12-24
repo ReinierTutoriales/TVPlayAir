@@ -231,7 +231,7 @@ No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el b
 
 La interfaz usa componentes de TV Material 3: panel lateral de ajustes con `ListItem` y `Switch`, iconos [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0), márgenes de 5 % y botones de ±10 s. Referencias: [diseño para TV](https://developer.android.com/design/ui/tv/guides/styles/layouts) · [navegación](https://developer.android.com/training/tv/start/navigation).
 
-Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al buscar tras un cambio de calidad. Actualizar cuando sea estable.
+Media3 1.12.0 corrige fallos de HLS al recargar segmentos y al buscar tras un cambio de calidad. Se usa la candidata rc02 hasta que se publique la estable.
 
 ## Cambios entre apps y bloqueo del iPhone, 2026-12-24
 

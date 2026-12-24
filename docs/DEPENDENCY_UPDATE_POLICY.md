@@ -22,7 +22,7 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 | Componente | Antes | Ahora | Motivo y fuente |
 |---|---|---|---|
 | Oboe | 1.11.0 | **1.11.2** | Corrige un fallo en el callback de datos introducido en 1.11.0 y retira un bloqueo global de esa ruta. [Versiones de Oboe](https://github.com/google/oboe/releases) |
-| Media3 | 1.11.1 | **1.11.2** | Última estable. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/media3) |
+| Media3 | 1.11.1 | **1.12.0-rc02** | Excepción pedida por el propietario el 2026-12-24: última candidata, con correcciones de búfer y decodificador. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/media3) |
 | AGP | 9.5.2 | **9.5.3** | Última estable. 9.6.0 sigue en RC. [Versiones de AGP](https://developer.android.com/build/releases/gradle-plugin) |
 | Gradle | 9.9.1 | **9.9.4** | Última estable, con SHA-256 fijado en el wrapper. [Versión vigente](https://services.gradle.org/versions/current) |
 | Compose BOM | 2026.11.01 | **2026.12.00** | Última estable. [Versiones del BOM](https://developer.android.com/develop/ui/compose/bom/bom-mapping) |
@@ -33,7 +33,7 @@ Excepciones, por revisar en la próxima actualización:
 
 - Kotlin sigue en 2.4.21. La versión 2.5.0 se publicó el 2 de diciembre de 2026 y cambia el compilador y el plugin de Compose, por lo que requiere un cambio propio. [Versiones de Kotlin](https://kotlinlang.org/docs/releases.html)
 - TV Material 1.1.0 es la última publicada. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/tv)
-- Media3 1.12.0 sigue en RC (rc02, 2026-12-21). Las notas de la rama `main` fechan la estable el 2027-01-06. Actualizar entonces.
+- Media3 usa una candidata (rc02, 2026-12-21). Las notas de la rama `main` fechan la estable el 2027-01-06. Pasar a ella entonces.
 - NDK 30.0.16248370 y CMake 4.1.2 se mantienen. No se comprobó si existe una versión posterior.
 - No se revisaron las CVE de las dependencias transitivas.
 
@@ -41,11 +41,11 @@ Excepciones, por revisar en la próxima actualización:
 
 | Proyecto | Qué hay sin publicar o en RC | Decisión |
 |---|---|---|
-| [Media3 1.12.0-rc02](https://github.com/androidx/media/blob/main/RELEASENOTES.md) | Atasco en búfer cuando retrocede la posición de `AudioTrack`; salto de posición al reintentar tras buscar; bloqueo del decodificador H.264 en Xiaomi TV Stick 4K | Actualizar al publicarse la estable |
+| [Media3 1.12.0-rc02](https://github.com/androidx/media/blob/main/RELEASENOTES.md) | Atasco en búfer cuando retrocede la posición de `AudioTrack`; salto de posición al reintentar tras buscar; bloqueo del decodificador H.264 en Xiaomi TV Stick 4K | Adoptada. Pasar a la estable cuando se publique |
 | Media3 `main`, posterior a 1.12.0 | Directos HLS con discontinuidades; fallo al liberar `MediaCodec` en API 30 a 32; fuga de memoria en Fire TV Stick 4K | Sin versión publicada. Vigilar |
 | [Oboe `main`](https://github.com/google/oboe) | Después de 1.11.2 solo cambian OboeTester y los ejemplos | Ya incluido |
 | TV Material | No hay versión posterior a 1.1.0 | Ya incluido |
-| [Shairport Sync `development`](https://github.com/mikebrady/shairport-sync/blob/development/RELEASENOTES-DEVELOPMENT.md) | Un límite de tiempo estricto en el canal de eventos cortaba sesiones sin aviso; una sesión nueva solo reemplaza a otra cuando negocia audio | TVPlayAir ya sigue ambas reglas |
+| [Shairport Sync `development`](https://github.com/mikebrady/shairport-sync/blob/development/RELEASENOTES-DEVELOPMENT.md) | Un límite de tiempo estricto en el canal de eventos cortaba sesiones sin aviso; una sesión nueva solo reemplaza a otra cuando negocia audio | TVPlayAir ya sigue ambas reglas. Se añade su control de los parámetros de audio de `SETUP` |
 | [UxPlay `master`](https://github.com/FDH2/UxPlay) | FairPlay v2, que usa Música en macOS | TVPlayAir no lo admite. No afecta al iPhone. Requiere trabajo propio |
 
 No se revisaron las ramas de desarrollo de Kotlin, AGP, Gradle, Compose ni BouncyCastle.
