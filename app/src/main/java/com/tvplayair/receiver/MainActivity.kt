@@ -501,7 +501,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         setDirectPlaybackIntent("toggle")
                     }
                 } else {
-                    sendAudioCommand(DacpCommand.PLAY_PAUSE, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.PLAY_PAUSE, event)
                 }
                 return true
             }
@@ -509,7 +509,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (inDirectMode) {
                     setDirectPlaybackIntent("play")
                 } else {
-                    sendAudioCommand(DacpCommand.PLAY, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.PLAY, event)
                 }
                 return true
             }
@@ -517,7 +517,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (inDirectMode) {
                     setDirectPlaybackIntent("pause")
                 } else {
-                    sendAudioCommand(DacpCommand.PAUSE, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.PAUSE, event)
                 }
                 return true
             }
@@ -527,25 +527,25 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         finishDirectSession(directPlaybackId)
                     }
                 } else {
-                    sendAudioCommand(DacpCommand.STOP, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.STOP, event)
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
                 if (inDirectMode) return true
-                sendAudioCommand(DacpCommand.NEXT, overlayState.audioGeneration)
+                sendAudioKey(DacpCommand.NEXT, event)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 if (inDirectMode) return true
-                sendAudioCommand(DacpCommand.PREVIOUS, overlayState.audioGeneration)
+                sendAudioKey(DacpCommand.PREVIOUS, event)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                 if (inDirectMode) {
                     if (presentationCoordinator.state == PresentationState.DIRECT_ACTIVE) showVideoControls()
                 } else {
-                    sendAudioCommand(DacpCommand.BEGIN_FF, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.BEGIN_FF, event)
                 }
                 return true
             }
@@ -553,7 +553,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (inDirectMode) {
                     if (presentationCoordinator.state == PresentationState.DIRECT_ACTIVE) showVideoControls()
                 } else {
-                    sendAudioCommand(DacpCommand.BEGIN_REW, overlayState.audioGeneration)
+                    sendAudioKey(DacpCommand.BEGIN_REW, event)
                 }
                 return true
             }
@@ -623,7 +623,18 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 presentationCoordinator.state == PresentationState.MIRROR_ACTIVE)
     }
 
+    /** A held key repeats. The iPhone must receive each remote command only once. */
+    private fun sendAudioKey(command: DacpCommand, event: KeyEvent?) {
+        if (event == null || event.repeatCount == 0) sendAudioCommand(command, overlayState.audioGeneration)
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) &&
+            !overlayState.visible && !presentationCoordinator.hasDirectPlayback
+        ) {
+            sendAudioCommand(DacpCommand.PLAY_RESUME, overlayState.audioGeneration)
+            return true
+        }
         val pendingSelect = pendingVideoSelect
         if (event != null && isSelectKey(keyCode) && pendingSelect?.first == event.downTime) {
             pendingVideoSelect = null
