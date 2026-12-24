@@ -44,7 +44,8 @@ internal class RaopRtspServer(
         private const val TAG = "RaopRtspServer"
         const val DEFAULT_RAOP_PORT = 5000
         private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val MAX_BUFFERED_BODY_BYTES = 512 * 1024
+        // Covers in full quality often exceed 512 KB. A larger body is drained and lost.
+        private const val MAX_BUFFERED_BODY_BYTES = 4 * 1024 * 1024
         private const val MAX_DRAIN_BODY_BYTES = 16 * 1024 * 1024
         private const val CLIENT_SO_TIMEOUT_MS = 30_000
         private const val PUBLIC_METHODS =
