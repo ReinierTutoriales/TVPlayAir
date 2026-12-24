@@ -26,6 +26,19 @@ android {
         }
     }
 
+    buildTypes {
+        debug {
+            // CI hands this APK to real TVs. Debuggable code and -O0 audio callbacks stutter there.
+            // Pass -PtvplayairDebuggable to attach a debugger.
+            isDebuggable = providers.gradleProperty("tvplayairDebuggable").isPresent
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+                }
+            }
+        }
+    }
+
     buildFeatures {
         compose = true
         aidl = true
