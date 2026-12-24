@@ -1,5 +1,6 @@
 package com.tvplayair.receiver.session
 
+import com.tvplayair.receiver.network.SCREEN_MIRRORING_ENABLED
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import java.util.Locale
 
@@ -10,7 +11,8 @@ data class AirPlayServerConfig(
     val hevcEnabled: Boolean = false,
     val deviceId: String = "58:55:CA:1A:E2:88",
     val ed25519PrivateKey: ByteArray? = null,
-    val maxFps: Int = 30
+    val maxFps: Int = 30,
+    val mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
 )
 
 interface AirPlayProtocolListener {

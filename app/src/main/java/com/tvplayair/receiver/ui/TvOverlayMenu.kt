@@ -56,6 +56,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.control.DacpCommand
+import com.tvplayair.receiver.network.SCREEN_MIRRORING_ENABLED
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.timelineSeekStep
 import java.util.Locale
@@ -171,8 +172,11 @@ fun TvOverlayMenu(
                 color = PrimaryText
             )
             SettingRow("Receptor", state.receiverName, onCycleReceiverName, Modifier.focusRequester(initialFocus))
-            SettingRow("Límite de resolución", state.resolutionPreset.label, onToggleResolution)
-            SettingRow("Códec anunciado", if (state.hevcEnabled) "HEVC" else "H.264", onToggleHevc)
+            if (SCREEN_MIRRORING_ENABLED) {
+                // Both limits apply only to the stream that iOS encodes for mirroring.
+                SettingRow("Límite de resolución", state.resolutionPreset.label, onToggleResolution)
+                SettingRow("Códec anunciado", if (state.hevcEnabled) "HEVC" else "H.264", onToggleHevc)
+            }
             SettingRow(
                 "Iniciar receptor con el TV",
                 if (state.autoStartReceiver) "Activado" else "Desactivado",

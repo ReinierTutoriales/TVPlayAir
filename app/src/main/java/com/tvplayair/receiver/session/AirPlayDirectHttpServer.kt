@@ -125,7 +125,7 @@ class AirPlayDirectHttpServer(
             Log.e(TAG, "Failed to bind AirPlay control port ${config.airPlayPort}", it)
         }.getOrNull() ?: return false
 
-        if (!mirrorReceiver.start()) {
+        if (config.mirroringEnabled && !mirrorReceiver.start()) {
             runCatching { socket.close() }
             return false
         }
@@ -773,13 +773,14 @@ class AirPlayDirectHttpServer(
                     maxWidth = cfg.maxWidth,
                     maxHeight = cfg.maxHeight,
                     hevcEnabled = cfg.hevcEnabled,
-                    maxFps = cfg.maxFps
+                    maxFps = cfg.maxFps,
+                    mirroringEnabled = cfg.mirroringEnabled
                 )
                 Log.i(TAG, "-> /info 200 OK bplist00 (${info.size}B)")
                 writeBinaryResponse(output, 200, "OK", "application/x-apple-binary-plist", info)
             }
             method == "GET" && path == "/server-info" -> {
-                val info = AirPlayInfoPlist.formatServerInfoXml(activeConfig.deviceId)
+                val info = AirPlayInfoPlist.formatServerInfoXml(activeConfig.deviceId, activeConfig.mirroringEnabled)
                 Log.i(TAG, "-> GET /server-info 200 OK (${info.length}B)")
                 writeResponse(output, 200, "OK", "text/x-apple-plist+xml", info)
             }

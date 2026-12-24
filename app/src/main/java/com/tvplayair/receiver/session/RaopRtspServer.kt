@@ -284,7 +284,8 @@ internal class RaopRtspServer(
                         maxWidth = cfg.maxWidth,
                         maxHeight = cfg.maxHeight,
                         hevcEnabled = cfg.hevcEnabled,
-                        maxFps = cfg.maxFps
+                        maxFps = cfg.maxFps,
+                        mirroringEnabled = cfg.mirroringEnabled
                     )
                     Log.i(TAG, "-> GET /info 200 OK bplist00 (${bin.size}B)")
                     output.write(
@@ -591,6 +592,11 @@ internal class RaopRtspServer(
             source.mediaSessionId = it
         }
         val streams = airPlaySetupStreams(parsed)
+        if (!configProvider().mirroringEnabled && streams.any { it["type"] == 110L }) {
+            Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=mirror event=setup_rejected reason=disabled")
+            output.write(RtspMessageParser.formatResponse(455, "Method Not Valid in This State", cseq))
+            return
+        }
         val responseMap = if (streams.isEmpty()) {
             mapOf(
                 "eventPort" to AirPlayTimingAndEventServers.DEFAULT_EVENT_PORT.toLong(),

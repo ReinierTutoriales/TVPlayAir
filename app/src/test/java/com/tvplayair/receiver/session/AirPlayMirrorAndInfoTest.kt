@@ -3,6 +3,7 @@ package com.tvplayair.receiver.session
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -85,7 +86,8 @@ class AirPlayMirrorAndInfoTest {
             maxWidth = 3840,
             maxHeight = 2160,
             hevcEnabled = true,
-            maxFps = 30
+            maxFps = 30,
+            mirroringEnabled = true
         )
         val decoded = BinaryPlistParser.parse(bplist) as? Map<*, *>
         assertNotNull(decoded)
@@ -101,6 +103,17 @@ class AirPlayMirrorAndInfoTest {
         assertEquals(false, display0["rotation"])
         assertEquals((0x41CL shl 32) or 0x5A7FFFF3L, decoded["features"])
         assertNotNull(display0["uuid"])
+    }
+
+    @Test
+    fun infoResponsesOmitScreenMirroringByDefault() {
+        val info = BinaryPlistParser.parse(
+            AirPlayInfoPlist.formatInfoBinary("AA:BB:CC:DD:EE:FF", 1920, 1080, true, 60)
+        ) as Map<*, *>
+        assertEquals((0x1CL shl 32) or 0x5A7FFE73L, info["features"])
+
+        val serverInfo = AirPlayInfoPlist.formatServerInfoXml("AA:BB:CC:DD:EE:FF")
+        assertTrue(serverInfo.contains("<integer>${0x5A7FEE73L}</integer>"))
     }
 
     @Test

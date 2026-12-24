@@ -11,7 +11,8 @@ class MdnsTxtRecordsTest {
         val config = AirPlayAdvertiseConfig(
             serviceName = "LivingRoomTV",
             deviceId = "AA:BB:CC:DD:EE:FF",
-            piUuid = "11111111-2222-3333-4444-555555555555"
+            piUuid = "11111111-2222-3333-4444-555555555555",
+            mirroringEnabled = true
         )
         val txt = MdnsTxtRecords.buildAirPlayTxt(config)
 
@@ -30,7 +31,8 @@ class MdnsTxtRecordsTest {
     fun buildsRaopServiceNameAndAudioTxt() {
         val config = AirPlayAdvertiseConfig(
             serviceName = "TVPlayAir",
-            deviceId = "aa:bb:cc:dd:ee:ff"
+            deviceId = "aa:bb:cc:dd:ee:ff",
+            mirroringEnabled = true
         )
         assertEquals("AABBCCDDEEFF@TVPlayAir", MdnsTxtRecords.buildRaopServiceName(config))
 
@@ -41,6 +43,20 @@ class MdnsTxtRecordsTest {
         assertEquals("AppleTV3,2", raop["am"])
         assertEquals("0x5A7FFFF3,0x41C", raop["ft"])
         assertEquals(64, raop["pk"]?.length)
+    }
+
+    @Test
+    fun defaultReceiverDoesNotOfferScreenMirroring() {
+        val config = AirPlayAdvertiseConfig(serviceName = "Sala", deviceId = "02:12:34:56:78:90")
+        // Same services as above without Screen (7), ScreenRotate (8) and mirroring codecs (42).
+        assertEquals("0x5A7FFE73,0x1C", MdnsTxtRecords.buildAirPlayTxt(config)["features"])
+        assertEquals("0x5A7FFE73,0x1C", MdnsTxtRecords.buildRaopTxt(config)["ft"])
+
+        val features = MdnsTxtRecords.airPlayFeatures(hevcEnabled = true)
+        val video = 1L
+        val hls = 1L shl 4
+        val audio = 1L shl 9
+        assertEquals(video or hls or audio, features and (video or hls or audio))
     }
 
     @Test
