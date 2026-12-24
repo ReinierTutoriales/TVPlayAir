@@ -14,12 +14,12 @@ class RaopNowPlayingTest {
 
         session.activate(source)
         session.track(source, 100L, RaopTrack("Song A", "App A", null))
-        val genBeforeFlush = checkNotNull(session.itemGenerationFor(source))
+        val genBeforeFlush = checkNotNull(session.beginArtwork(source, null))
 
         // App switch on the same RTSP socket sends FLUSH and new metadata.
         session.onFlush(source)
         session.track(source, 200L, RaopTrack("Song B", "App B", null))
-        val genAfterFlush = checkNotNull(session.itemGenerationFor(source))
+        val genAfterFlush = checkNotNull(session.beginArtwork(source, null))
         session.artwork(source, 200L, byteArrayOf(2, 2), genAfterFlush)
 
         // Late async artwork from App A must not overwrite App B.
@@ -37,7 +37,7 @@ class RaopNowPlayingTest {
 
         session.activate(source)
         session.track(source, 500L, RaopTrack("Track 1", "Artist", null))
-        val gen = checkNotNull(session.itemGenerationFor(source))
+        val gen = checkNotNull(session.beginArtwork(source, null))
 
         session.artwork(source, null, byteArrayOf(9, 8, 7), gen)
 
@@ -71,10 +71,10 @@ class RaopNowPlayingTest {
         session.activate(phone)
         session.track(phone, 5_000L, track)
         session.artwork(phone, 5_000L, byteArrayOf(1))
-        session.progress(phone, 8_000_000L)
+        session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
 
         session.onFlush(phone)
-        session.progress(phone, 8_000_000L)
+        session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
         session.track(phone, 90_000L, track)
         assertEquals(track, shown?.track)
         assertEquals(1, shown?.artwork?.size)
@@ -87,17 +87,71 @@ class RaopNowPlayingTest {
         val phone = Any()
         session.activate(phone)
         session.track(phone, 5_000L, RaopTrack("Song", "A", null))
-        session.progress(phone, 8_000_000L)
+        session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
 
         session.onFlush(phone)
-        session.progress(phone, 2_000_000L)
+        session.progress(phone, RaopProgressRange(0L, 0L, 2_000_000L))
         assertNull(shown?.track)
     }
 
     @Test
-    fun progressLengthSurvivesTimestampWrap() {
-        assertEquals(300L, RaopMetadataParser.progressLength("progress: 4294967196/10/200\r\n"))
-        assertNull(RaopMetadataParser.progressLength("volume: -10.0"))
-        assertNull(RaopMetadataParser.progressLength("progress: a/b"))
+    fun progressSurvivesTimestampWrapAndTheSenderBuffer() {
+        val range = checkNotNull(RaopMetadataParser.progress("progress: 4294923196/44100/8775900\r\n"))
+        assertEquals(200_000L, range.durationMs)
+        assertEquals(2_000L, range.positionMs)
+        assertEquals(0L, RaopProgressRange(50_000L, 40_000L, 500_000L).positionMs)
+        assertNull(RaopMetadataParser.progress("volume: -10.0"))
+        assertNull(RaopMetadataParser.progress("progress: a/b"))
+    }
+
+    @Test
+    fun aCoverThatArrivesBeforeItsTitleIsShownWithIt() {
+        var shown: RaopNowPlaying? = null
+        val session = RaopNowPlayingSession { shown = it }
+        val phone = Any()
+        session.activate(phone)
+        session.track(phone, 100L, RaopTrack("First", null, null))
+        session.artwork(phone, 100L, byteArrayOf(1), session.beginArtwork(phone, 100L))
+
+        val item = checkNotNull(session.beginArtwork(phone, 200L))
+        session.track(phone, 200L, RaopTrack("Second", null, null))
+        assertNull(shown?.artwork)
+        session.artwork(phone, 200L, byteArrayOf(2), item)
+        assertEquals("Second", shown?.track?.title)
+        assertArrayEquals(byteArrayOf(2), shown?.artwork)
+        assertNull(session.beginArtwork(phone, 100L))
+    }
+
+    @Test
+    fun anItemWithEmptyNamesReplacesThePreviousOne() {
+        val empty = byteArrayOf('m'.code.toByte(), 'i'.code.toByte(), 'n'.code.toByte(), 'm'.code.toByte(), 0, 0, 0, 0)
+        assertEquals(RaopTrack(null, null, null), RaopMetadataParser.track(empty))
+        val other = byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'p'.code.toByte(), 's'.code.toByte(), 0, 0, 0, 0)
+        assertNull(RaopMetadataParser.track(other))
+    }
+
+    @Test
+    fun progressRunsStopsOnFlushAndDoesNotPassToAnotherItem() {
+        var now = 1_000L
+        var shown: RaopNowPlaying? = null
+        val session = RaopNowPlayingSession({ now }) { shown = it }
+        val phone = Any()
+        session.activate(phone)
+        session.progress(phone, RaopProgressRange(0L, 441_000L, 4_410_000L))
+        // The title of the same item can arrive after its progress.
+        session.track(phone, 1_000L, RaopTrack("First", null, null))
+        assertEquals(15_000L, shown?.progress?.positionAt(6_000L))
+        assertEquals(100_000L, shown?.progress?.positionAt(900_000L))
+
+        now = 6_000L
+        session.onFlush(phone)
+        assertEquals(15_000L, shown?.progress?.positionAt(60_000L))
+        session.track(phone, 2_000L, RaopTrack("Second", null, null))
+        assertNull(shown?.progress)
+
+        session.progress(phone, RaopProgressRange(0L, 0L, 4_410_000L))
+        // The next item starts where this one ends.
+        session.track(phone, 4_410_000L, RaopTrack("Third", null, null))
+        assertNull(shown?.progress)
     }
 }

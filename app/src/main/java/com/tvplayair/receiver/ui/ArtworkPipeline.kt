@@ -21,7 +21,7 @@ internal fun ByteArray.artworkKey(): ArtworkKey {
     })
 }
 
-internal data class UniformArtwork(val image: ImageBitmap, val tint: Color)
+internal data class UniformArtwork(val image: ImageBitmap, val color: Color)
 
 internal fun calculateInSampleSize(width: Int, height: Int, targetPixels: Int): Int {
     if (width <= 0 || height <= 0 || targetPixels <= 0) return 1
@@ -54,8 +54,7 @@ internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformA
     }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
     val squareBitmap = normalizeSquareBitmap(decoded, targetPixels)
-    val tint = extractDominantTint(squareBitmap)
-    return UniformArtwork(squareBitmap.asImageBitmap(), tint)
+    return UniformArtwork(squareBitmap.asImageBitmap(), coverColor(squareBitmap))
 }
 
 private fun normalizeSquareBitmap(source: Bitmap, targetPixels: Int): Bitmap {
@@ -78,34 +77,60 @@ private fun normalizeSquareBitmap(source: Bitmap, targetPixels: Int): Bitmap {
     }
 }
 
-internal val DefaultArtworkTint = Color(0xFF212530)
+private const val COLOR_SAMPLE_SIDE = 24
+private const val HUE_GROUPS = 12
 
-private fun extractDominantTint(bitmap: Bitmap): Color {
-    val grid = 7
-    var red = 0
-    var green = 0
-    var blue = 0
-    var totalWeight = 0
-    repeat(grid) { row ->
-        repeat(grid) sample@{ column ->
-            val pixel = bitmap.getPixel(
-                (2 * column + 1) * bitmap.width / (2 * grid),
-                (2 * row + 1) * bitmap.height / (2 * grid)
-            )
-            if (pixel ushr 24 < 128) return@sample
-            val r = (pixel ushr 16) and 0xFF
-            val g = (pixel ushr 8) and 0xFF
-            val b = pixel and 0xFF
-            val weight = 16 + maxOf(r, g, b) - minOf(r, g, b)
-            red += r * weight
-            green += g * weight
-            blue += b * weight
-            totalWeight += weight
-        }
-    }
-    return if (totalWeight == 0) DefaultArtworkTint else Color(
-        red = 18 + red * 57 / (255 * totalWeight),
-        green = 19 + green * 57 / (255 * totalWeight),
-        blue = 24 + blue * 57 / (255 * totalWeight)
-    )
+private fun coverColor(source: Bitmap): Color {
+    val small = Bitmap.createScaledBitmap(source, COLOR_SAMPLE_SIDE, COLOR_SAMPLE_SIDE, true)
+    val pixels = IntArray(COLOR_SAMPLE_SIDE * COLOR_SAMPLE_SIDE)
+    small.getPixels(pixels, 0, COLOR_SAMPLE_SIDE, 0, 0, COLOR_SAMPLE_SIDE, COLOR_SAMPLE_SIDE)
+    if (small !== source) small.recycle()
+    return Color(dominantColor(pixels))
 }
+
+/**
+ * The strongest color of a cover, dark enough for white text. An average of the whole cover would
+ * turn most of them gray, so only pixels of the winning hue count.
+ */
+internal fun dominantColor(pixels: IntArray): Int {
+    val weights = DoubleArray(HUE_GROUPS)
+    val sums = Array(HUE_GROUPS) { DoubleArray(3) }
+    val gray = DoubleArray(3)
+    var opaque = 0
+    for (pixel in pixels) {
+        if (pixel ushr 24 < 128) continue
+        opaque++
+        val red = (pixel ushr 16) and 0xFF
+        val green = (pixel ushr 8) and 0xFF
+        val blue = pixel and 0xFF
+        gray[0] += red.toDouble()
+        gray[1] += green.toDouble()
+        gray[2] += blue.toDouble()
+        val high = maxOf(red, green, blue)
+        val chroma = high - minOf(red, green, blue)
+        if (chroma < 24) continue
+        val hue = when (high) {
+            red -> (green - blue).toDouble() / chroma + 6
+            green -> (blue - red).toDouble() / chroma + 2
+            else -> (red - green).toDouble() / chroma + 4
+        } % 6
+        val group = (hue * HUE_GROUPS / 6).toInt().coerceIn(0, HUE_GROUPS - 1)
+        val weight = chroma / 255.0
+        weights[group] += weight
+        sums[group][0] += red * weight
+        sums[group][1] += green * weight
+        sums[group][2] += blue * weight
+    }
+    if (opaque == 0) return NO_COVER_COLOR
+    val best = weights.indices.maxBy { weights[it] }
+    // A few colored pixels do not define a black and white cover.
+    val (sum, total) = if (weights[best] >= opaque * 0.02) sums[best] to weights[best] else gray to opaque.toDouble()
+    val brightest = sum.max() / total
+    val scale = if (brightest > MAX_BACKDROP_CHANNEL) MAX_BACKDROP_CHANNEL / brightest else 1.0
+    fun channel(index: Int) = (sum[index] / total * scale).toInt()
+    return (0xFF shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
+}
+
+// Any color with this highest channel keeps at least 4.5:1 against white text.
+private const val MAX_BACKDROP_CHANNEL = 118.0
+internal const val NO_COVER_COLOR = 0xFF2A3040.toInt()

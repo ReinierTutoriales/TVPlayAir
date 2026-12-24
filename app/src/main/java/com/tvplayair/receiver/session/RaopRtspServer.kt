@@ -2,6 +2,7 @@ package com.tvplayair.receiver.session
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.Log
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import java.io.BufferedInputStream
@@ -38,6 +39,8 @@ internal class RaopRtspServer(
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
+        private const val ARTWORK_SIDE = 1_080
+        private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
         private const val TAG = "RaopRtspServer"
         const val DEFAULT_RAOP_PORT = 5000
         private const val MAX_HEADER_BYTES = 16 * 1024
@@ -69,7 +72,7 @@ internal class RaopRtspServer(
 
     private val running = AtomicBoolean(false)
     private val generationId = sharedGenerationId
-    private val nowPlaying = RaopNowPlayingSession { metadata ->
+    private val nowPlaying = RaopNowPlayingSession(nowMs = SystemClock::elapsedRealtime) { metadata ->
         listener.onNowPlaying(metadata, generationId.get())
     }
     private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -448,17 +451,16 @@ internal class RaopRtspServer(
                     }
                     "image/jpeg", "image/png" -> {
                         val rawArtwork = request.body.copyOf()
-                        val itemGen = nowPlaying.itemGenerationFor(source)
+                        val itemGen = nowPlaying.beginArtwork(source, timestamp)
                         if (itemGen != null) {
                             artworkExecutor.execute {
-                                artworkThumbnail(rawArtwork)?.let { thumb ->
-                                    nowPlaying.artwork(source, timestamp, thumb, itemGen)
-                                }
+                                // An unreadable cover must not leave the previous one.
+                                nowPlaying.artwork(source, timestamp, displayArtwork(rawArtwork), itemGen)
                             }
                         }
                     }
                     "image/none" -> {
-                        val itemGen = nowPlaying.itemGenerationFor(source)
+                        val itemGen = nowPlaying.beginArtwork(source, timestamp)
                         if (itemGen != null) {
                             artworkExecutor.execute {
                                 nowPlaying.artwork(source, timestamp, null, itemGen)
@@ -467,7 +469,7 @@ internal class RaopRtspServer(
                     }
                     "text/parameters", null -> {
                         nowPlaying.withOwner(source) { updateVolume(request.body) }
-                        RaopMetadataParser.progressLength(String(request.body, StandardCharsets.UTF_8))
+                        RaopMetadataParser.progress(String(request.body, StandardCharsets.UTF_8))
                             ?.let { nowPlaying.progress(source, it) }
                     }
                 }
@@ -554,35 +556,25 @@ internal class RaopRtspServer(
         }
     }
 
-    private fun artworkThumbnail(bytes: ByteArray): ByteArray? {
+    /** Keeps the sender's cover, except when it is far larger than a TV can show. */
+    private fun displayArtwork(bytes: ByteArray): ByteArray? {
         if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
         if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) return null
-        val targetSide = 512
-        val maxBytes = 192 * 1024
-        if (largestSide <= targetSide && bytes.size <= maxBytes) return bytes
+        val shortestSide = minOf(bounds.outWidth, bounds.outHeight)
+        if (shortestSide < 2 * ARTWORK_SIDE && bytes.size <= MAX_ARTWORK_BYTES) return bytes
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = 1
-            while (largestSide / (inSampleSize * 2) >= targetSide) inSampleSize *= 2
+            while (shortestSide / (inSampleSize * 2) >= ARTWORK_SIDE) inSampleSize *= 2
         }
-        val output = ByteArrayOutputStream()
-        while (true) {
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-            try {
-                for (quality in intArrayOf(85, 70, 55)) {
-                    output.reset()
-                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output) &&
-                        output.size() <= maxBytes
-                    ) return output.toByteArray()
-                }
-            } finally {
-                bitmap.recycle()
-            }
-            if (largestSide / options.inSampleSize <= 256) return output.toByteArray().takeIf { it.isNotEmpty() }
-            options.inSampleSize *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return try {
+            val output = ByteArrayOutputStream()
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) output.toByteArray() else null
+        } finally {
+            bitmap.recycle()
         }
     }
 

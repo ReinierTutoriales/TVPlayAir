@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
+import android.os.SharedMemory
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -147,11 +148,20 @@ class SessionConnection(
             deliver(epoch) { listener.onAudioControlsAvailable(available) }
 
         override fun onNowPlaying(
-            generationId: Int, available: Boolean, title: String, artist: String, album: String, artwork: ByteArray
+            generationId: Int, available: Boolean, title: String, artist: String, album: String,
+            positionMs: Long, durationMs: Long, progressAtMs: Long, progressRunning: Boolean,
+            artwork: SharedMemory?
         ) {
+            val cover = artwork?.let { memory ->
+                runCatching { memory.readArtwork() }
+                    .onFailure { Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to read the cover", it) }.getOrNull()
+            }
             val metadata = if (available) RaopNowPlaying(
                 RaopTrack(title.ifBlank { null }, artist.ifBlank { null }, album.ifBlank { null }),
-                artwork.takeIf { it.isNotEmpty() }
+                cover,
+                progress = if (durationMs > 0L) {
+                    RaopProgress(positionMs, durationMs, progressAtMs, progressRunning)
+                } else null
             ) else null
             deliver(epoch) { listener.onNowPlaying(metadata, generationId) }
         }

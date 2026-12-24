@@ -37,3 +37,5 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **20. Video app to video app** | The new app's video replaces the old one and the old app cannot take the TV back | `PENDING` | |
 | **21. Locked iPhone** | Pause music, lock for 5 minutes, unlock and resume: it plays on the TV | `PENDING` | |
 | **22. End of video** | When a video ends, TVPlayAir shows the standby screen, not the earlier song | `PENDING` | |
+| **23. Covers across apps** | Switching between two music apps and a web page shows each item's own cover and title, sharp on the TV, never the previous one | `PENDING` | |
+| **24. Music progress** | The line follows the phone after play, pause, seek and track change | `PENDING` | |

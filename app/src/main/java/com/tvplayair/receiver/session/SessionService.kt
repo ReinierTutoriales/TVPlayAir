@@ -440,6 +440,11 @@ class SessionService : Service() {
     }
 
     private fun sendNowPlaying(target: ITvPlayCallback, metadata: RaopNowPlaying?, generationId: Int) {
+        val artwork = metadata?.artwork?.takeIf { it.isNotEmpty() }?.let { bytes ->
+            runCatching { bytes.toArtworkMemory() }
+                .onFailure { Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to share the cover", it) }.getOrNull()
+        }
+        val progress = metadata?.progress
         runCatching {
             target.onNowPlaying(
                 generationId,
@@ -447,9 +452,15 @@ class SessionService : Service() {
                 metadata?.track?.title.orEmpty(),
                 metadata?.track?.artist.orEmpty(),
                 metadata?.track?.album.orEmpty(),
-                metadata?.artwork ?: ByteArray(0)
+                progress?.positionMs ?: 0L,
+                progress?.durationMs ?: 0L,
+                progress?.updatedAtMs ?: 0L,
+                progress?.running == true,
+                artwork
             )
         }
+        // The call already duplicated the descriptor.
+        artwork?.close()
     }
 
     private fun promoteToForeground(): Boolean {

@@ -248,3 +248,17 @@ Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al busc
 | Al cambiar de app dentro de la misma sesión de audio, el título nuevo se descartaba si su reloj RTP era menor, y seguía el anterior | `FLUSH` acepta un reloj nuevo; un elemento sin título borra el anterior |
 
 Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos). Los umbrales de `AudioTakeover` son una estimación; ajustarlos con registros de `event=takeover` en el TV.
+
+## Pantalla de música y carátulas, 2026-12-24
+
+**Implementado**, con validación en el TV **pendiente** (puertas 23 y 24).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| La carátula se reducía a menos de 512 px y 192 KB, y el TV la ampliaba | Se conserva la que envía el iPhone; solo se reduce a partir de 2160 px o 2 MB |
+| Si la carátula llegaba antes que el título, se descartaba | Se asocia a su canción al recibirla, no al terminar de decodificarla |
+| Una carátula ilegible dejaba la anterior en pantalla | Se quita la anterior |
+| Un elemento con nombres vacíos dejaba el título anterior | Sustituye al anterior |
+| Varias carátulas seguidas podían llenar el búfer de Binder y perder la nueva | Viajan por `SharedMemory` |
+
+La pantalla usa el color principal de la carátula como fondo y muestra portada, título, artista, progreso y controles. El progreso es el que envía el iPhone (`progress:`) y se detiene con `FLUSH`.

@@ -102,8 +102,8 @@ fun TvOverlayMenu(
                 TvNowPlayingScreen(
                     title = direct?.title ?: remote?.track?.title,
                     artist = direct?.artist ?: remote?.track?.artist,
-                    album = direct?.album ?: remote?.track?.album,
-                    artwork = direct?.artwork ?: remote?.artwork
+                    artwork = if (direct != null) direct.artwork else remote?.artwork,
+                    progress = remote?.progress
                 ) {
                     if (interactive) {
                         val seek = direct?.let { rememberSeekPreview(it, onSeekTo) }
@@ -263,7 +263,7 @@ private fun TvVideoControls(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val cover = rememberUniformArtwork(telemetry.artwork, 60.dp)
-                if (cover != null) AlbumCover(cover.image, Modifier.size(60.dp))
+                if (cover != null) AlbumCover(cover, 60.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = telemetry.title ?: stringResource(R.string.video_playback),
@@ -417,8 +417,9 @@ private fun TvPlaybackControls(
     }
 }
 
-private fun videoTime(seconds: Double): String {
-    val total = seconds.toLong().coerceAtLeast(0L)
+private fun videoTime(seconds: Double): String = playbackTime(seconds.toLong().coerceAtLeast(0L))
+
+internal fun playbackTime(total: Long): String {
     return if (total >= 3600) {
         String.format(Locale.ROOT, "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
     } else {
