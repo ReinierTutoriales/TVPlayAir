@@ -410,6 +410,8 @@ class RaopAudioRtpReceiver(
 
     internal fun currentTransportForTest(): TransportSession? = activeTransport
 
+    fun setVolume(gain: Float) = decoder.setVolume(gain)
+
     fun configureSession(
         codec: RaopAudioCodec,
         sampleRate: Int,

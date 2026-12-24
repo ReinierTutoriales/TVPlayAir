@@ -181,6 +181,11 @@ class RaopAudioDecoder {
     private var decodeFailures = 0L
     private var aacInputDrops = 0L
 
+    /** Linear gain requested by the sender. The PCM itself arrives at full scale. */
+    fun setVolume(gain: Float) {
+        volume = gain.coerceIn(0f, 1f)
+    }
+
     @Synchronized
     fun pcmStats(): String =
         "pcmProduced=$producedFrames pcmQueued=$queuedFrames " +
@@ -447,6 +452,7 @@ class RaopAudioDecoder {
             driftPpm = driftPpm
         )
         if (outFrames <= 0) return
+        applyPcmVolume(resampledSamples, outFrames * PcmResampler.CHANNELS, volume)
         val byteCount = outFrames * 4
         directOut.clear()
         directOut.asShortBuffer().put(resampledSamples, 0, outFrames * 2)

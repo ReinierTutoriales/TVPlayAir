@@ -93,6 +93,7 @@ internal class RaopRtspServer(
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var currentVolumeDb: Float = 0.0f
+    private var volumeOwner: AirPlayConnectionCrypto? = null // Guarded by nowPlaying.
     private var acceptThread: Thread? = null
 
     fun start(port: Int = DEFAULT_RAOP_PORT): Boolean {
@@ -518,6 +519,12 @@ internal class RaopRtspServer(
         val generation = generationId.get() + 1
         if (!audioReceiver.start(peer, controlPort, source, generation, configureDecoder)) return false
         generationId.set(generation)
+        if (volumeOwner !== source) {
+            // The previous sender's level must not carry over to a new one.
+            volumeOwner = source
+            currentVolumeDb = 0f
+            audioReceiver.setVolume(1f)
+        }
         Log.i(TAG, "RAOP UDP ready generation=$generation audio=${audioReceiver.localAudioPort} " +
             "control=${audioReceiver.localControlPort}")
         nowPlaying.activate(source, remoteFor(request)) {
@@ -535,6 +542,7 @@ internal class RaopRtspServer(
             }
         }
         RtspMessageParser.parseVolumeLinear(bodyText)?.let { gain ->
+            audioReceiver.setVolume(gain)
             Log.i(TAG, "RAOP volume update: linear=$gain (db=$currentVolumeDb)")
         }
     }
