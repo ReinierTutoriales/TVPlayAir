@@ -33,3 +33,7 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **16. Remote-only navigation** | Settings open from standby and music, every row is reachable, Back closes, focus is always visible | `PENDING` | |
 | **17. Display mode change** | HDR or refresh-rate switch, or connecting a remote, does not restart playback | `PENDING` | |
 | **18. Held seek** | Holding left or right on the timeline moves smoothly and seeks once on release | `PENDING` | |
+| **19. YouTube to Spotify and back** | Starting music ends the video within about 2 s; starting a video ends the music; neither returns by itself | `PENDING` | |
+| **20. Video app to video app** | The new app's video replaces the old one and the old app cannot take the TV back | `PENDING` | |
+| **21. Locked iPhone** | Pause music, lock for 5 minutes, unlock and resume: it plays on the TV | `PENDING` | |
+| **22. End of video** | When a video ends, TVPlayAir shows the standby screen, not the earlier song | `PENDING` | |

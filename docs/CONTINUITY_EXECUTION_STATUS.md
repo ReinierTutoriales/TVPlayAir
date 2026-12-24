@@ -232,3 +232,18 @@ No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el b
 La interfaz usa componentes de TV Material 3: panel lateral de ajustes con `ListItem` y `Switch`, iconos [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0), márgenes de 5 % y botones de ±10 s. Referencias: [diseño para TV](https://developer.android.com/design/ui/tv/guides/styles/layouts) · [navegación](https://developer.android.com/training/tv/start/navigation).
 
 Media3 1.12.0 sigue en RC. Corrige fallos de HLS al recargar segmentos y al buscar tras un cambio de calidad. Actualizar cuando sea estable.
+
+## Cambios entre apps y bloqueo del iPhone, 2026-12-24
+
+**Regla:** en el TV manda lo último que suena. **Implementado**, con validación en el TV **pendiente** (puertas 19 a 22).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| La música de otra app no retiraba el vídeo, así que el TV seguía en la app anterior | El audio audible y sostenido (1,5 s) termina el vídeo y toma el TV |
+| Al terminar un vídeo reaparecía la música anterior, porque su sesión RAOP seguía abierta | Un vídeo nuevo retira esa música. Solo vuelve si suena otra vez (0,8 s) |
+| Una app en segundo plano podía recuperar el TV con `/action` | Solo un `/play` explícito cambia de app |
+| Con la música en pausa y el iPhone bloqueado, el control se cerraba a los 30 s | La sesión dueña del audio no caduca por silencio |
+| Entre dos vídeos, el control se cerraba a los 30 s aunque la app siguiera conectada | Se mantiene mientras siga abierto el canal inverso |
+| Un evento sin confirmar en 5 s cerraba el canal inverso y dejaba a YouTube sin listas HLS | 30 s |
+
+Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos). Los umbrales de `AudioTakeover` son una estimación; ajustarlos con registros de `event=takeover` en el TV.
