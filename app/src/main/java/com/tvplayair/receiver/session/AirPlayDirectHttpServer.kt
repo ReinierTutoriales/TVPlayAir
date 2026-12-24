@@ -699,7 +699,11 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 403, "Forbidden")
                     return
                 }
-                if (handleFcupResponsePlist(bodyBytes)) {
+                if (AirPlayHttpRequestParser.isPlaylistRemoval(bodyBytes)) {
+                    // The sender follows with /stop or a new /play when playback itself changes.
+                    Log.i(TAG, "-> /action playlistRemove 200 OK")
+                    writeResponse(output, 200, "OK")
+                } else if (handleFcupResponsePlist(bodyBytes)) {
                     writeResponse(output, 200, "OK")
                 } else {
                     val parsed = AirPlayHttpRequestParser.parsePlayBody(bodyBytes)

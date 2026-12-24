@@ -62,9 +62,20 @@ object AirPlayHttpRequestParser {
 
         val root = BinaryPlistParser.parse(body) ?: return null
         val url = findUrlInPlist(root) ?: return null
-        val position = findNumberInPlist(root, setOf("start-position", "startposition", "bookmark-time"))
+        // iOS sends absolute seconds here. The legacy key can carry a 0..1 fraction instead.
+        val seconds = findNumberInPlist(root, setOf("start-position-seconds"))
+        val position = if (seconds != null) {
+            // Values up to 1 are read as a fraction downstream; one second is not worth resuming.
+            seconds.takeIf { it > 1.0 }
+        } else {
+            findNumberInPlist(root, setOf("start-position", "startposition", "bookmark-time"))
+        }
         return ParsedDirectPlayRequest(url, normalizeStartPosition(position))
     }
+
+    /** A removed playlist item can carry its own URL and must never start playback. */
+    fun isPlaylistRemoval(body: ByteArray): Boolean =
+        (BinaryPlistParser.parse(body) as? Map<*, *>)?.get("type") == "playlistRemove"
 
     private fun findUrlInPlist(node: Any?, depth: Int = 0): String? {
         if (depth > 8 || node == null) return null

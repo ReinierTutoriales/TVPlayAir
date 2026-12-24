@@ -2,6 +2,7 @@ package com.tvplayair.receiver.session
 
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -84,6 +85,28 @@ class AirPlayProtocolTest {
             ParsedDirectPlayRequest(url, 0.25),
             AirPlayHttpRequestParser.parsePlayBody(body)
         )
+    }
+
+    @Test
+    fun startPositionSecondsIsAbsoluteAndNeverReadAsAFraction() {
+        fun startOf(seconds: Any) = AirPlayHttpRequestParser.parsePlayBody(
+            BinaryPlistWriter.encode(
+                mapOf("Content-Location" to "https://cdn.example.com/v.m3u8", "Start-Position-Seconds" to seconds)
+            )
+        )!!.startPosition
+
+        assertEquals(754.5, startOf(754.5), 0.001)
+        assertEquals(0.0, startOf(0.6), 0.0)
+    }
+
+    @Test
+    fun recognizesPlaylistRemovalThatCarriesAPlayableUrl() {
+        fun action(type: String) = BinaryPlistWriter.encode(
+            mapOf("type" to type, "params" to mapOf("item" to mapOf("Content-Location" to "https://e.com/v.m3u8")))
+        )
+        assertTrue(AirPlayHttpRequestParser.isPlaylistRemoval(action("playlistRemove")))
+        assertFalse(AirPlayHttpRequestParser.isPlaylistRemoval(action("playlistInsert")))
+        assertFalse(AirPlayHttpRequestParser.isPlaylistRemoval("not a plist".toByteArray()))
     }
 
     @Test
