@@ -205,6 +205,10 @@ class AirPlayDirectHttpServer(
         }
     }
 
+    // The latest control connection of the sender. Older idle ones still time out.
+    @Volatile
+    private var latestControlSocket: Socket? = null
+
     private val currentRequestProtocol = ThreadLocal<String>()
     private val currentRequestCSeq = ThreadLocal<String?>()
 
@@ -227,7 +231,11 @@ class AirPlayDirectHttpServer(
                     ?: readAirPlayHttpHeader(
                         input = input,
                         allowIdleTimeout = awaitingNextFcupRequest,
-                        keepIdleConnection = { running.get() && mirrorReceiver.hasRecentVideo(crypto) }
+                        keepIdleConnection = {
+                            // A locked or paused iPhone can stay silent while the TV keeps playing.
+                            running.get() && (mirrorReceiver.hasRecentVideo(crypto) ||
+                                (latestControlSocket === sock && playbackEvents.isPlayingFor(peer)))
+                        }
                     )?.toString(StandardCharsets.UTF_8)
                     ?: break
                 pendingHeader = null
@@ -284,6 +292,7 @@ class AirPlayDirectHttpServer(
             }
             val isLoopback = sock.inetAddress?.isLoopbackAddress == true
             val sessionKey = AirPlayPlaybackEvents.SessionKey(peer, sessionId)
+            if (!path.startsWith("/__fcup/") && path != "/reverse") latestControlSocket = sock
             if (method == "POST" && path == "/reverse") {
                 if (!crypto.pairing.isVerified && !isLoopback) {
                     Log.w(TAG, "Rejected unverified POST /reverse from $peer")
@@ -308,6 +317,7 @@ class AirPlayDirectHttpServer(
             currentRequestProtocol.remove()
             currentRequestCSeq.remove()
             activeSockets.remove(sock)
+            if (latestControlSocket === sock) latestControlSocket = null
         }
     }
 

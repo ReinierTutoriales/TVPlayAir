@@ -177,8 +177,9 @@ internal class RaopRtspServer(
             var pendingHeader = firstHeader
             while (running.get()) {
                 val headerText = pendingHeader ?: readRtspControlHeader(input, MAX_HEADER_BYTES) {
-                    val keepControl = running.get() && mirrorReceiver?.hasRecentVideo(source) == true
-                    if (keepControl) Log.i(TAG, "RTSP control idle while its mirror transport is producing video")
+                    val keepControl = running.get() && (mirrorReceiver?.hasRecentVideo(source) == true ||
+                        audioReceiver.hasRecentAudio(source))
+                    if (keepControl) Log.i(TAG, "RTSP control idle while its media transport is active")
                     keepControl
                 }?.toString(StandardCharsets.UTF_8)
                 if (headerText == null) {

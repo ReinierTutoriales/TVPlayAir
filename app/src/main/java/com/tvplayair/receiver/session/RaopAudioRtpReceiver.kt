@@ -314,6 +314,7 @@ class RaopAudioRtpReceiver(
         const val DEFAULT_CONTROL_PORT = 6001
         const val DEFAULT_TIMING_PORT = 6002
         private const val MAX_UDP_PACKET = 4096
+        private const val RECENT_AUDIO_MS = 10_000L
 
         internal fun buildRetransmitRequest(firstSeq: Int, count: Int): ByteArray {
             val seq = firstSeq and 0xFFFF
@@ -357,6 +358,8 @@ class RaopAudioRtpReceiver(
         val controlSocket: DatagramSocket?,
         val closed: AtomicBoolean = AtomicBoolean(false)
     ) {
+        @Volatile var lastAudioAtNanos: Long? = null
+
         fun close() {
             closed.set(true)
             runCatching { audioSocket?.close() }
@@ -398,6 +401,12 @@ class RaopAudioRtpReceiver(
 
     internal val localControlPort: Int
         get() = activeTransport?.controlSocket?.localPort ?: 0
+
+    internal fun hasRecentAudio(owner: Any): Boolean {
+        val session = activeTransport?.takeIf { it.owner === owner && !it.closed.get() } ?: return false
+        val last = session.lastAudioAtNanos ?: return false
+        return System.nanoTime() - last < RECENT_AUDIO_MS * 1_000_000L
+    }
 
     internal fun currentTransportForTest(): TransportSession? = activeTransport
 
@@ -636,6 +645,7 @@ class RaopAudioRtpReceiver(
         val parsed = RtpAudioPacketParser.parse(rxBuf, length) ?: return false
         // Audio data only; sync and retransmissions arrive on the control socket.
         if (parsed.payloadType != 96) return false
+        session.lastAudioAtNanos = System.nanoTime()
         return enqueueRtpPacket(session, parsed, rxBuf)
     }
 
