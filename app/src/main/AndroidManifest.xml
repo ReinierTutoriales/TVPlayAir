@@ -23,6 +23,7 @@
         android:theme="@style/Theme.TVPlayAir">
         <activity
             android:name=".MainActivity"
+            android:configChanges="colorMode|density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:launchMode="singleTop"
             android:exported="true">
             <intent-filter>
