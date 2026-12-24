@@ -256,6 +256,7 @@ Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos)
 | Fallo encontrado | Corrección |
 |---|---|
 | La carátula se reducía a menos de 512 px y 192 KB, y el TV la ampliaba | Se conserva la que envía el iPhone; solo se reduce a partir de 2160 px o 2 MB |
+| Las carátulas de más de 512 KB se descartaban al recibirlas | El límite sube a 4 MB |
 | Si la carátula llegaba antes que el título, se descartaba | Se asocia a su canción al recibirla, no al terminar de decodificarla |
 | Una carátula ilegible dejaba la anterior en pantalla | Se quita la anterior |
 | Un elemento con nombres vacíos dejaba el título anterior | Sustituye al anterior |

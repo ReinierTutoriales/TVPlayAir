@@ -33,9 +33,22 @@ Excepciones, por revisar en la próxima actualización:
 
 - Kotlin sigue en 2.4.21. La versión 2.5.0 se publicó el 2 de diciembre de 2026 y cambia el compilador y el plugin de Compose, por lo que requiere un cambio propio. [Versiones de Kotlin](https://kotlinlang.org/docs/releases.html)
 - TV Material 1.1.0 es la última publicada. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/tv)
-- Media3 1.12.0 sigue en RC. Trae correcciones de HLS pertinentes; actualizar cuando sea estable.
+- Media3 1.12.0 sigue en RC (rc02, 2026-12-21). Las notas de la rama `main` fechan la estable el 2027-01-06. Actualizar entonces.
 - NDK 30.0.16248370 y CMake 4.1.2 se mantienen. No se comprobó si existe una versión posterior.
 - No se revisaron las CVE de las dependencias transitivas.
+
+### Ramas de desarrollo revisadas el 2026-12-24
+
+| Proyecto | Qué hay sin publicar o en RC | Decisión |
+|---|---|---|
+| [Media3 1.12.0-rc02](https://github.com/androidx/media/blob/main/RELEASENOTES.md) | Atasco en búfer cuando retrocede la posición de `AudioTrack`; salto de posición al reintentar tras buscar; bloqueo del decodificador H.264 en Xiaomi TV Stick 4K | Actualizar al publicarse la estable |
+| Media3 `main`, posterior a 1.12.0 | Directos HLS con discontinuidades; fallo al liberar `MediaCodec` en API 30 a 32; fuga de memoria en Fire TV Stick 4K | Sin versión publicada. Vigilar |
+| [Oboe `main`](https://github.com/google/oboe) | Después de 1.11.2 solo cambian OboeTester y los ejemplos | Ya incluido |
+| TV Material | No hay versión posterior a 1.1.0 | Ya incluido |
+| [Shairport Sync `development`](https://github.com/mikebrady/shairport-sync/blob/development/RELEASENOTES-DEVELOPMENT.md) | Un límite de tiempo estricto en el canal de eventos cortaba sesiones sin aviso; una sesión nueva solo reemplaza a otra cuando negocia audio | TVPlayAir ya sigue ambas reglas |
+| [UxPlay `master`](https://github.com/FDH2/UxPlay) | FairPlay v2, que usa Música en macOS | TVPlayAir no lo admite. No afecta al iPhone. Requiere trabajo propio |
+
+No se revisaron las ramas de desarrollo de Kotlin, AGP, Gradle, Compose ni BouncyCastle.
 
 ## Condición de cierre
 
