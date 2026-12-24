@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -100,6 +101,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         Log.i(PLAYBACK_DIAGNOSTICS_TAG, it)
     }
     private var firstFrameLogged = false
+    private val recovery = DirectPlaybackRecovery()
 
     private fun playbackIdFor(eventTime: AnalyticsListener.EventTime): Long? {
         val id = playbackId ?: return null
@@ -238,10 +240,12 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             Log.i(TAG, "ExoPlayer isPlaying=$isPlaying")
+            if (isPlaying) recovery.onPlaying()
             if (isPlaying) diagnostics.playing(player?.currentMediaItem?.mediaId?.toLongOrNull())
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (recoverFrom(error)) return
             pendingStartFraction = null
             pendingSeekPositionMs = null
             Log.e(TAG, "ExoPlayer error (${error.errorCodeName})")
@@ -251,6 +255,25 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
                 "http=${http?.responseCode ?: "-"} cause=${detail.last().javaClass.simpleName}")
             notifyPlaybackFinished()
         }
+    }
+
+    private fun recoverFrom(error: PlaybackException): Boolean {
+        val exo = player ?: return false
+        val id = playbackId ?: return false
+        val item = exo.currentMediaItem?.takeIf { it.mediaId == id.toString() } ?: return false
+        val action = recovery.next(error.errorCode)
+        when (action) {
+            DirectPlaybackRecovery.Action.GIVE_UP -> return false
+            DirectPlaybackRecovery.Action.PREPARE -> Unit
+            DirectPlaybackRecovery.Action.PREPARE_AT_LIVE_EDGE -> exo.seekToDefaultPosition()
+            DirectPlaybackRecovery.Action.PREPARE_AS_HLS -> exo.setMediaItem(
+                item.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build(), false
+            )
+        }
+        Log.w(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=recovering code=${error.errorCodeName} action=$action")
+        // Synchronous, so the sender sees loading instead of a stopped playback.
+        exo.prepare()
+        return true
     }
 
     private fun reportAudioReady(player: Player) {
@@ -317,6 +340,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buffer.build())
             .setAudioAttributes(audioAttributes, true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { created ->
                 val preferredLanguage = java.util.Locale.getDefault().language.takeIf { it.isNotBlank() }
@@ -409,6 +433,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         playbackId = video.playbackId
         livePosition.reset()
         firstFrameLogged = false
+        recovery.reset()
         diagnostics.start(video.playbackId)
         exo.setVideoSurfaceView(surface)
         // A pending seek belongs to the previous media item, never the new playback ID.
