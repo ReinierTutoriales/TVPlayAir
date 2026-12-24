@@ -120,13 +120,16 @@ internal class PcmResampler {
  * MediaCodec, or L16 PCM) inside :session and writes normalized 16-bit / 48 kHz stereo PCM
  * into gProducerAudio.
  */
-class RaopAudioDecoder {
+class RaopAudioDecoder(
+    private val onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
+) {
     companion object {
         private const val TAG = "RaopAudioDecoder"
         private const val MAX_PCM_FRAMES = 4096
         private const val MAX_RESAMPLED_FRAMES =
             MAX_PCM_FRAMES * PcmResampler.TARGET_SAMPLE_RATE / PcmResampler.MIN_SOURCE_SAMPLE_RATE
         private const val DEQUEUE_TIMEOUT_US = 2_000L
+        private const val AAC_RESTART_INTERVAL_PACKETS = 100
 
         fun defaultAudioSpecificConfig(
             codec: RaopAudioCodec,
@@ -170,11 +173,20 @@ class RaopAudioDecoder {
     private var aacOutputChannels = PcmResampler.CHANNELS
     private var aacOutputEncoding = AudioFormat.ENCODING_PCM_16BIT
     private var mediaCodec: MediaCodec? = null
+    private var aacFormat: MediaFormat? = null
+    private var aacPacketsUntilRestart = 0
+    @Volatile
+    private var volume = 1f
     private var configured = false
     private var producedFrames = 0L
     private var queuedFrames = 0L
     private var decodeFailures = 0L
     private var aacInputDrops = 0L
+
+    /** Linear gain requested by the sender. The PCM itself arrives at full scale. */
+    fun setVolume(gain: Float) {
+        volume = gain.coerceIn(0f, 1f)
+    }
 
     @Synchronized
     fun pcmStats(): String =
@@ -242,18 +254,8 @@ class RaopAudioDecoder {
             }
         }
 
-        var candidate: MediaCodec? = null
-        mediaCodec = try {
-            val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            candidate = created
-            created.configure(format, null, null, 0)
-            created.start()
-            created
-        } catch (error: Exception) {
-            Log.e(TAG, "Failed to configure AAC decoder ($codec @ $inputSampleRate Hz)", error)
-            candidate?.let { runCatching { it.release() } }
-            null
-        }
+        aacFormat = format
+        mediaCodec = openAacDecoder(format)
 
         Log.i(
             TAG,
@@ -262,6 +264,46 @@ class RaopAudioDecoder {
         )
         configured = mediaCodec != null
         return configured
+    }
+
+    private fun openAacDecoder(format: MediaFormat): MediaCodec? {
+        var candidate: MediaCodec? = null
+        return try {
+            val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            candidate = created
+            created.configure(format, null, null, 0)
+            created.start()
+            created
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to configure AAC decoder ($codecType @ $inputSampleRate Hz)", error)
+            candidate?.let { runCatching { it.release() } }
+            null
+        }
+    }
+
+    /** Replaces a decoder that entered its error state, with a bounded retry rate. */
+    private fun restartAacDecoder(): MediaCodec? {
+        val format = aacFormat ?: return null
+        if (aacPacketsUntilRestart > 0) {
+            aacPacketsUntilRestart--
+            return null
+        }
+        aacPacketsUntilRestart = AAC_RESTART_INTERVAL_PACKETS
+        return openAacDecoder(format)?.also {
+            mediaCodec = it
+            Log.i(TAG, "AAC decoder restarted")
+        }
+    }
+
+    private fun discardAacDecoder() {
+        aacNextPtsUs = 0L
+        aacTimestamps.clear()
+        aacGeneration = null
+        mediaCodec?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        mediaCodec = null
     }
 
     private val aacTimestamps = LinkedHashMap<Long, Long>()
@@ -302,68 +344,59 @@ class RaopAudioDecoder {
                 }
             }
             RaopAudioCodec.AAC_LC, RaopAudioCodec.AAC_ELD -> {
-                val decoder = mediaCodec ?: return
-                if (aacGeneration != generationId) {
-                    // Clear pending output from the previous generation before accepting new audio.
-                    if (aacGeneration != null) {
-                        val flushed = runCatching { decoder.flush() }.isSuccess
-                        if (!flushed) {
-                            decodeFailures++
-                            release()
-                            return
-                        }
-                    }
-                    aacGeneration = generationId
-                    aacTimestamps.clear()
-                    aacNextPtsUs = 0L
+                val decoder = mediaCodec ?: restartAacDecoder() ?: return
+                try {
+                    decodeAac(decoder, payload, offset, length, generationId, senderTimeUs)
+                } catch (error: IllegalStateException) {
+                    // Every MediaCodec call can throw once the codec fails. Uncaught, it ends the process.
+                    decodeFailures++
+                    Log.w(TAG, "AAC decoder failed; replacing it", error)
+                    discardAacDecoder()
                 }
-                var inIdx = dequeueAacInput(decoder)
-                if (inIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                    // Output can hold codec capacity. Drain before the bounded retry.
-                    drainAacOutput(decoder, generationId)
-                    inIdx = dequeueAacInput(decoder)
-                }
-                if (inIdx >= 0) {
-                    val inBuf = decoder.getInputBuffer(inIdx)
-                    if (inBuf != null && length <= inBuf.capacity()) {
-                        inBuf.clear()
-                        inBuf.put(payload, offset, length)
-                        aacNextPtsUs += aacFrameDurationUs
-                        val inputPtsUs = aacNextPtsUs
-                        decoder.queueInputBuffer(inIdx, 0, length, inputPtsUs, 0)
-                        aacTimestamps[inputPtsUs] = senderTimeUs
-                        if (aacTimestamps.size > 64) aacTimestamps.remove(aacTimestamps.keys.first())
-                    } else {
-                        decodeFailures++
-                        decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
-                    }
-                } else if (inIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                    aacInputDrops++
-                }
-                drainAacOutput(decoder, generationId)
             }
         }
     }
 
-    private fun dequeueAacInput(decoder: MediaCodec): Int =
-        try {
-            decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
-        } catch (error: IllegalStateException) {
-            decodeFailures++
-            Log.w(TAG, "AAC input dequeue failed", error)
-            Int.MIN_VALUE
+    private fun decodeAac(
+        decoder: MediaCodec, payload: ByteArray, offset: Int, length: Int, generationId: Int, senderTimeUs: Long
+    ) {
+        if (aacGeneration != generationId) {
+            // Clear pending output from the previous generation before accepting new audio.
+            if (aacGeneration != null) decoder.flush()
+            aacGeneration = generationId
+            aacTimestamps.clear()
+            aacNextPtsUs = 0L
         }
+        var inIdx = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
+        if (inIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+            // Output can hold codec capacity. Drain before the bounded retry.
+            drainAacOutput(decoder, generationId)
+            inIdx = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
+        }
+        if (inIdx >= 0) {
+            val inBuf = decoder.getInputBuffer(inIdx)
+            if (inBuf != null && length <= inBuf.capacity()) {
+                inBuf.clear()
+                inBuf.put(payload, offset, length)
+                aacNextPtsUs += aacFrameDurationUs
+                val inputPtsUs = aacNextPtsUs
+                decoder.queueInputBuffer(inIdx, 0, length, inputPtsUs, 0)
+                aacTimestamps[inputPtsUs] = senderTimeUs
+                if (aacTimestamps.size > 64) aacTimestamps.remove(aacTimestamps.keys.first())
+            } else {
+                decodeFailures++
+                decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+            }
+        } else if (inIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+            aacInputDrops++
+        }
+        drainAacOutput(decoder, generationId)
+    }
 
     private fun drainAacOutput(decoder: MediaCodec, generationId: Int) {
         val info = MediaCodec.BufferInfo()
         while (true) {
-            val outIdx = try {
-                decoder.dequeueOutputBuffer(info, 0L)
-            } catch (error: IllegalStateException) {
-                decodeFailures++
-                Log.w(TAG, "AAC output dequeue failed", error)
-                return
-            }
+            val outIdx = decoder.dequeueOutputBuffer(info, 0L)
             if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 updateAacOutputFormat(decoder.outputFormat)
                 continue
@@ -421,6 +454,11 @@ class RaopAudioDecoder {
             driftPpm = driftPpm
         )
         if (outFrames <= 0) return
+        onPcm(
+            pcmPeak(resampledSamples, outFrames * PcmResampler.CHANNELS),
+            outFrames * 1_000.0 / PcmResampler.TARGET_SAMPLE_RATE
+        )
+        applyPcmVolume(resampledSamples, outFrames * PcmResampler.CHANNELS, volume)
         val byteCount = outFrames * 4
         directOut.clear()
         directOut.asShortBuffer().put(resampledSamples, 0, outFrames * 2)
@@ -433,16 +471,28 @@ class RaopAudioDecoder {
     @Synchronized
     fun release() {
         configured = false
-        aacNextPtsUs = 0L
-        aacTimestamps.clear()
-        aacGeneration = null
+        aacFormat = null
+        aacPacketsUntilRestart = 0
         resampler.reset()
         resamplerGeneration = null
-        mediaCodec?.let {
-            runCatching { it.stop() }
-            runCatching { it.release() }
-        }
-        mediaCodec = null
+        discardAacDecoder()
+    }
+}
+
+internal fun pcmPeak(samples: ShortArray, count: Int): Int {
+    var peak = 0
+    for (index in 0 until count) {
+        val value = samples[index].toInt()
+        peak = maxOf(peak, if (value < 0) -value else value)
+    }
+    return peak
+}
+
+internal fun applyPcmVolume(samples: ShortArray, count: Int, gain: Float) {
+    if (gain >= 1f) return
+    val scale = (gain.coerceAtLeast(0f) * 65_536f).toInt()
+    for (index in 0 until count) {
+        samples[index] = ((samples[index] * scale.toLong()) shr 16).toShort()
     }
 }
 

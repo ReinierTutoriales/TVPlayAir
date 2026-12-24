@@ -11,6 +11,8 @@ CI validates native SPSC ring integrity, audio PCM pipeline behavior, JVM unit t
 
 ## Mandatory Hardware Gates
 
+Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3, and the mirroring part of gates 7 and 9, apply only if it is enabled again.
+
 | Check | Expected Behavior | Status | Measured Notes |
 |---|---|---|---|
 | **1. Direct Web Video (4K HDR)** | `POST /play` launches Media3 ExoPlayer on native `SurfaceView`; TV switches to HDR10/HLG/Dolby Vision without OpenGL conversion | `PENDING` | |
@@ -22,3 +24,18 @@ CI validates native SPSC ring integrity, audio PCM pipeline behavior, JVM unit t
 | **7. D-pad controls** | The TV remote opens and dismisses TVPlayAir controls during mirroring and moves focus reliably in settings | `PENDING` | |
 | **8. `:session` Crash Recovery** | `adb shell am crash com.tvplayair.receiver:session` triggers `DeathRecipient`, stops engines before `munmap()`, reconnects with exponential backoff (`250–2000 ms`) | `PENDING` | |
 | **9. 30-Minute Soak Test** | Continuous playback/mirroring for 30 min with bounded memory, no thermal/VPU hang, zero uncaught crashes | `PENDING` | |
+| **10. Receiver without mirroring** | iOS lists TVPlayAir for video (Safari, YouTube) and for music, and does not offer it in Screen Mirroring | `PENDING` | |
+| **11. Sender volume** | iPhone volume buttons change RAOP music level smoothly; the lowest step is silent | `PENDING` | |
+| **12. Long idle sender** | Locking the iPhone for over 30 s during music or direct video keeps playback and controls alive | `PENDING` | |
+| **13. Resume position** | Sending a video already in progress starts at the iPhone position | `PENDING` | |
+| **14. Leave and return during music** | Pressing Home and reopening TVPlayAir quickly keeps music playing without a crash | `PENDING` | |
+| **15. Music ends in background** | Press Home during music, stop it on the iPhone, reopen TVPlayAir and send a video: it plays | `PENDING` | |
+| **16. Remote-only navigation** | Settings open from standby and music, every row is reachable, Back closes, focus is always visible | `PENDING` | |
+| **17. Display mode change** | HDR or refresh-rate switch, or connecting a remote, does not restart playback | `PENDING` | |
+| **18. Held seek** | Holding left or right on the timeline moves smoothly and seeks once on release | `PENDING` | |
+| **19. YouTube to Spotify and back** | Starting music ends the video within about 2 s; starting a video ends the music; neither returns by itself | `PENDING` | |
+| **20. Video app to video app** | The new app's video replaces the old one and the old app cannot take the TV back | `PENDING` | |
+| **21. Locked iPhone** | Pause music, lock for 5 minutes, unlock and resume: it plays on the TV | `PENDING` | |
+| **22. End of video** | When a video ends, TVPlayAir shows the standby screen, not the earlier song | `PENDING` | |
+| **23. Covers across apps** | Switching between two music apps and a web page shows each item's own cover and title, sharp on the TV, never the previous one | `PENDING` | |
+| **24. Music progress** | The line follows the phone after play, pause, seek and track change | `PENDING` | |

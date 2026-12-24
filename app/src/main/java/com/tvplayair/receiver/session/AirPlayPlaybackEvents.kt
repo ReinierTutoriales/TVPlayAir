@@ -81,6 +81,7 @@ internal class AirPlayPlaybackEvents(
     private var playbackId = 0L
     private var stopRequested = false
     private var mirrorActive = false
+    /** The sender app that lost the TV. Only an explicit /play may bring it back. */
     private var retiredDirectSession: SessionKey? = null
     private var reverseReady = CompletableFuture<Unit>()
 
@@ -116,7 +117,10 @@ internal class AirPlayPlaybackEvents(
         val retired = retiredDirectSession
         val fromRetiredSession = retired != null && key.peer == retired.peer &&
             (key.appleSessionId == null || retired.appleSessionId == null || key == retired)
-        if (!explicit && (mirrorActive || fromRetiredSession)) return false
+        if (!explicit && key != activeSession) {
+            val anotherAppPlays = activeSession != null && !stopRequested
+            if (mirrorActive || fromRetiredSession || anotherAppPlays) return false
+        }
         if (fromRetiredSession) retiredDirectSession = null
         if (mirrorActive) {
             mirrorActive = false
@@ -132,6 +136,7 @@ internal class AirPlayPlaybackEvents(
             } else {
                 previous?.close()
             }
+            activeSession?.let { retiredDirectSession = it }
             activeSession = key
         }
         reverseReady.cancel(false)
@@ -148,6 +153,19 @@ internal class AirPlayPlaybackEvents(
     @Synchronized
     fun openMirror(onDirectRetired: (Long) -> Unit) {
         mirrorActive = true
+        retireActive(onDirectRetired)
+    }
+
+    /** Audio from the sender replaced the video. */
+    @Synchronized
+    fun yieldToAudio(id: Long, onDirectRetired: (Long) -> Unit) {
+        if (id == playbackId && !stopRequested) retireActive(onDirectRetired)
+    }
+
+    @Synchronized
+    fun playingId(): Long? = playbackId.takeIf { activeSession != null && !stopRequested }
+
+    private fun retireActive(onDirectRetired: (Long) -> Unit) {
         val active = activeSession ?: return
         retiredDirectSession = active
         val previousChannel = activeReverse()
@@ -211,6 +229,11 @@ internal class AirPlayPlaybackEvents(
     @Synchronized
     fun <T> withPlayback(id: Long, action: () -> T): T? =
         if (activeSession != null && playbackId == id && !stopRequested) action() else null
+
+    @Synchronized
+    fun isSessionOpenFor(peer: String): Boolean =
+        (activeSession?.peer == peer && !stopRequested) ||
+            channel?.key?.peer == peer || standbyChannel?.key?.peer == peer
 
     @Synchronized
     fun reverseSignal(id: Long): CompletableFuture<Unit>? = withPlayback(id) { reverseReady }

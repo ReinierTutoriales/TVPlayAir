@@ -1,18 +1,13 @@
 package com.tvplayair.receiver.ui
 
+import com.tvplayair.receiver.network.ResolutionPreset
+
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.audio.OboeAudioConsumer
 import com.tvplayair.receiver.session.RaopNowPlaying
 import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
-
-enum class ResolutionPreset(val width: Int, val height: Int, val label: String) {
-    UHD_4K(3840, 2160, "4K"),
-    FHD_1080P(1920, 1080, "1080p");
-
-    fun next(): ResolutionPreset = if (this == UHD_4K) FHD_1080P else UHD_4K
-}
 
 data class TvOverlayState(
     val visible: Boolean = false,
@@ -34,6 +29,7 @@ data class TvOverlayState(
     val directAudio: DirectPlaybackTelemetry? = null,
     val mirrorControlsVisible: Boolean = false,
     val videoControls: DirectPlaybackTelemetry? = null,
+    private val directBuffering: Boolean = false,
     private val awaitingAudioPresentation: Boolean = false,
     private val pendingNowPlaying: RaopNowPlaying? = null
 ) {
@@ -70,6 +66,11 @@ data class TvOverlayState(
     val showingDirectAudio: Boolean
         get() = !visible && presentationState == PresentationState.DIRECT_ACTIVE && directAudio != null
 
+    /** The screen is black or frozen while the video starts or refills its buffer. */
+    val showingVideoLoading: Boolean
+        get() = presentationState == PresentationState.SWITCHING_TO_DIRECT ||
+            (presentationState == PresentationState.DIRECT_ACTIVE && directBuffering && directAudio == null)
+
     val showingMirrorControls: Boolean
         get() = !visible && presentationState == PresentationState.MIRROR_ACTIVE && mirrorControlsVisible
 
@@ -83,6 +84,7 @@ data class TvOverlayState(
     fun withDirectTelemetry(telemetry: DirectPlaybackTelemetry): TvOverlayState =
         if (presentationState != PresentationState.DIRECT_ACTIVE) this else copy(
             directAudio = telemetry.takeIf { it.audioOnly },
+            directBuffering = telemetry.isBuffering,
             videoControls = telemetry.takeIf { !it.audioOnly && videoControls != null }
         )
 
@@ -101,6 +103,7 @@ data class TvOverlayState(
             presentationState = state,
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
             directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE },
+            directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,
             mirrorControlsVisible = mirrorControlsVisible && state == PresentationState.MIRROR_ACTIVE,
             videoControls = videoControls.takeIf { state == PresentationState.DIRECT_ACTIVE },
             awaitingAudioPresentation = awaitingAudioPresentation && !showAudio,

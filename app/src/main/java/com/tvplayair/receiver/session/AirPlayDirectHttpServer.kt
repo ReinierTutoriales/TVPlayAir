@@ -19,6 +19,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -41,7 +42,7 @@ class AirPlayDirectHttpServer(
         private const val TAG = "AirPlayDirectHttpServer"
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
         private const val CLIENT_SO_TIMEOUT_MS = 30_000
-        private const val EVENT_ACK_TIMEOUT_MS = 5_000
+        private const val EVENT_ACK_TIMEOUT_MS = 30_000
         private const val FCUP_TIMEOUT_MS = 8_000L
     }
 
@@ -107,13 +108,44 @@ class AirPlayDirectHttpServer(
             }
         }
     )
+    private val audioTakeover = AudioTakeover { System.nanoTime() / 1_000_000L }
+    private val takeoverExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "TVPlayAir-Takeover").apply { isDaemon = true }
+    }
+
+    private fun presentAudio(replacedVideo: Long?) = synchronized(playbackEvents) {
+        val playing = playbackEvents.playingId()
+        // A video that started after this audio was heard keeps the TV.
+        if (playing != null && playing != replacedVideo) return@synchronized
+        if (playing != null) {
+            playbackEvents.yieldToAudio(playing) { id ->
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=handoff next=raop")
+                fcupRequests.reset()
+                latestTelemetry.set(idleTelemetry)
+                listener.onDirectVideoCommand("stop", 0.0, id)
+            }
+        }
+        listener.onAudioTakeover()
+    }
+
     private val raopRtspServer = RaopRtspServer(
         listener = listener,
         configProvider = { activeConfig },
         mirrorReceiver = mirrorReceiver,
         connectionCrypto = ::newConnectionCrypto,
         sharedGenerationId = generationId,
-        httpConnectionHandler = ::handleHttpConnection
+        httpConnectionHandler = ::handleHttpConnection,
+        onPcm = { peak, durationMs ->
+            if (audioTakeover.onPcm(peak, durationMs)) {
+                val replacedVideo = playbackEvents.playingId()
+                // Leave the UDP thread, which holds the decoder lock.
+                try {
+                    takeoverExecutor.execute { presentAudio(replacedVideo) }
+                } catch (_: RejectedExecutionException) {
+                    Log.i(TAG, "Audio takeover ignored while the receiver stops")
+                }
+            }
+        }
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
@@ -125,7 +157,7 @@ class AirPlayDirectHttpServer(
             Log.e(TAG, "Failed to bind AirPlay control port ${config.airPlayPort}", it)
         }.getOrNull() ?: return false
 
-        if (!mirrorReceiver.start()) {
+        if (config.mirroringEnabled && !mirrorReceiver.start()) {
             runCatching { socket.close() }
             return false
         }
@@ -161,6 +193,7 @@ class AirPlayDirectHttpServer(
         }
         acceptThread = null
         clientExecutor.shutdownNow()
+        takeoverExecutor.shutdownNow()
     }
 
     override fun updatePlaybackTelemetry(playbackId: Long, telemetry: DirectPlaybackTelemetry) {
@@ -171,6 +204,7 @@ class AirPlayDirectHttpServer(
         playbackEvents.finish(playbackId) {
             fcupRequests.reset()
             latestTelemetry.set(idleTelemetry)
+            audioTakeover.onVideoEnded()
         }
     }
 
@@ -185,6 +219,9 @@ class AirPlayDirectHttpServer(
                         handleClient(client)
                     } catch (error: IOException) {
                         Log.i(TAG, "AirPlay connection ended (${error.javaClass.simpleName})")
+                    } catch (error: RuntimeException) {
+                        // One malformed request must not take down the whole :session process.
+                        Log.e(TAG, "AirPlay connection failed", error)
                     }
                 }
             } catch (_: RejectedExecutionException) {
@@ -195,12 +232,17 @@ class AirPlayDirectHttpServer(
     }
 
     private fun handleClient(client: Socket) {
+        enableSenderKeepAlive(client)
         client.use { sock ->
             newConnectionCrypto().use { crypto ->
                 handleHttpConnection(sock, BufferedInputStream(sock.getInputStream()), crypto)
             }
         }
     }
+
+    // The latest control connection of the sender. Older idle ones still time out.
+    @Volatile
+    private var latestControlSocket: Socket? = null
 
     private val currentRequestProtocol = ThreadLocal<String>()
     private val currentRequestCSeq = ThreadLocal<String?>()
@@ -224,7 +266,11 @@ class AirPlayDirectHttpServer(
                     ?: readAirPlayHttpHeader(
                         input = input,
                         allowIdleTimeout = awaitingNextFcupRequest,
-                        keepIdleConnection = { running.get() && mirrorReceiver.hasRecentVideo(crypto) }
+                        keepIdleConnection = {
+                            // A locked or paused iPhone can stay silent while the TV keeps playing.
+                            running.get() && (mirrorReceiver.hasRecentVideo(crypto) ||
+                                (latestControlSocket === sock && playbackEvents.isSessionOpenFor(peer)))
+                        }
                     )?.toString(StandardCharsets.UTF_8)
                     ?: break
                 pendingHeader = null
@@ -281,6 +327,7 @@ class AirPlayDirectHttpServer(
             }
             val isLoopback = sock.inetAddress?.isLoopbackAddress == true
             val sessionKey = AirPlayPlaybackEvents.SessionKey(peer, sessionId)
+            if (!path.startsWith("/__fcup/") && path != "/reverse") latestControlSocket = sock
             if (method == "POST" && path == "/reverse") {
                 if (!crypto.pairing.isVerified && !isLoopback) {
                     Log.w(TAG, "Rejected unverified POST /reverse from $peer")
@@ -305,6 +352,7 @@ class AirPlayDirectHttpServer(
             currentRequestProtocol.remove()
             currentRequestCSeq.remove()
             activeSockets.remove(sock)
+            if (latestControlSocket === sock) latestControlSocket = null
         }
     }
 
@@ -383,6 +431,7 @@ class AirPlayDirectHttpServer(
             activeMirrorGeneration?.let(listener::onMirrorStreamEnded)
             activeMirrorGeneration = null
         }) { playbackId ->
+            audioTakeover.onVideoStarted()
             fcupRequests.reset(playbackId)
             latestTelemetry.set(idleTelemetry.copy(isBuffering = true))
             val playableUrl = if (parsed.url.startsWith("http://", ignoreCase = true) ||
@@ -699,7 +748,11 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 403, "Forbidden")
                     return
                 }
-                if (handleFcupResponsePlist(bodyBytes)) {
+                if (AirPlayHttpRequestParser.isPlaylistRemoval(bodyBytes)) {
+                    // The sender follows with /stop or a new /play when playback itself changes.
+                    Log.i(TAG, "-> /action playlistRemove 200 OK")
+                    writeResponse(output, 200, "OK")
+                } else if (handleFcupResponsePlist(bodyBytes)) {
                     writeResponse(output, 200, "OK")
                 } else {
                     val parsed = AirPlayHttpRequestParser.parsePlayBody(bodyBytes)
@@ -760,6 +813,7 @@ class AirPlayDirectHttpServer(
                 }
                 playbackEvents.control(sessionKey, stop = true) { id ->
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=sender_stop")
+                    audioTakeover.onVideoEnded()
                     fcupRequests.reset()
                     latestTelemetry.set(idleTelemetry)
                     listener.onDirectVideoCommand("stop", 0.0, id)
@@ -773,13 +827,14 @@ class AirPlayDirectHttpServer(
                     maxWidth = cfg.maxWidth,
                     maxHeight = cfg.maxHeight,
                     hevcEnabled = cfg.hevcEnabled,
-                    maxFps = cfg.maxFps
+                    maxFps = cfg.maxFps,
+                    mirroringEnabled = cfg.mirroringEnabled
                 )
                 Log.i(TAG, "-> /info 200 OK bplist00 (${info.size}B)")
                 writeBinaryResponse(output, 200, "OK", "application/x-apple-binary-plist", info)
             }
             method == "GET" && path == "/server-info" -> {
-                val info = AirPlayInfoPlist.formatServerInfoXml(activeConfig.deviceId)
+                val info = AirPlayInfoPlist.formatServerInfoXml(activeConfig.deviceId, activeConfig.mirroringEnabled)
                 Log.i(TAG, "-> GET /server-info 200 OK (${info.length}B)")
                 writeResponse(output, 200, "OK", "text/x-apple-plist+xml", info)
             }

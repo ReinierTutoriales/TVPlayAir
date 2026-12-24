@@ -1,5 +1,6 @@
 package com.tvplayair.receiver.session
 
+import com.tvplayair.receiver.network.SCREEN_MIRRORING_ENABLED
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import java.util.Locale
 
@@ -10,7 +11,8 @@ data class AirPlayServerConfig(
     val hevcEnabled: Boolean = false,
     val deviceId: String = "58:55:CA:1A:E2:88",
     val ed25519PrivateKey: ByteArray? = null,
-    val maxFps: Int = 30
+    val maxFps: Int = 30,
+    val mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
 )
 
 interface AirPlayProtocolListener {
@@ -24,6 +26,9 @@ interface AirPlayProtocolListener {
     fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int = 0) = Unit
     fun onAudioStreamStarted(generationId: Int) = Unit
     fun onAudioStreamStopped(generationId: Int = 0) = Unit
+
+    /** The sender switched from video to audio on a session that may have been open all along. */
+    fun onAudioTakeover() = Unit
 }
 
 /**
@@ -60,9 +65,20 @@ object AirPlayHttpRequestParser {
 
         val root = BinaryPlistParser.parse(body) ?: return null
         val url = findUrlInPlist(root) ?: return null
-        val position = findNumberInPlist(root, setOf("start-position", "startposition", "bookmark-time"))
+        // iOS sends absolute seconds here. The legacy key can carry a 0..1 fraction instead.
+        val seconds = findNumberInPlist(root, setOf("start-position-seconds"))
+        val position = if (seconds != null) {
+            // Values up to 1 are read as a fraction downstream; one second is not worth resuming.
+            seconds.takeIf { it > 1.0 }
+        } else {
+            findNumberInPlist(root, setOf("start-position", "startposition", "bookmark-time"))
+        }
         return ParsedDirectPlayRequest(url, normalizeStartPosition(position))
     }
+
+    /** A removed playlist item can carry its own URL and must never start playback. */
+    fun isPlaylistRemoval(body: ByteArray): Boolean =
+        (BinaryPlistParser.parse(body) as? Map<*, *>)?.get("type") == "playlistRemove"
 
     private fun findUrlInPlist(node: Any?, depth: Int = 0): String? {
         if (depth > 8 || node == null) return null
@@ -169,7 +185,7 @@ object AirPlayHttpRequestParser {
             if (eqIdx <= 0) continue
             val key = pair.substring(0, eqIdx).trim()
             if (key.equals(paramName, ignoreCase = true)) {
-                return pair.substring(eqIdx + 1).trim().toDoubleOrNull()
+                return pair.substring(eqIdx + 1).trim().toDoubleOrNull()?.takeIf(Double::isFinite)
             }
         }
         return null

@@ -16,10 +16,27 @@
     <string name="receiver_network_unavailable">Red no disponible. Comprueba la conexión.</string>
     <string name="receiver_connected">Dispositivo conectado</string>
     <string name="receiver_auto_open">Abrir al recibir vídeo</string>
+    <string name="receiver_auto_open_detail">Muestra TVPlayAir sobre otras apps</string>
     <string name="receiver_notifications">Notificaciones del receptor</string>
     <string name="receiver_access_required">Conceder acceso</string>
     <string name="receiver_setting_on">Activado</string>
     <string name="receiver_setting_off">Desactivado</string>
     <string name="receiver_overlay_settings_unavailable">El televisor no muestra el ajuste para abrir sobre otras apps.</string>
     <string name="receiver_notification_settings_unavailable">El televisor no muestra los ajustes de notificaciones.</string>
+    <string name="receiver_channel">Receptor en segundo plano</string>
+    <string name="video_unavailable">No se pudo reproducir el vídeo. Prueba a enviarlo otra vez.</string>
+    <string name="video_back_10">Retroceder 10 segundos</string>
+    <string name="video_forward_10">Avanzar 10 segundos</string>
+    <string name="video_live">En directo</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_receiver">Receptor</string>
+    <string name="settings_audio">Audio</string>
+    <string name="settings_name">Nombre en AirPlay</string>
+    <string name="settings_auto_start">Iniciar con el televisor</string>
+    <string name="settings_resolution">Límite de resolución</string>
+    <string name="settings_codec">Códec anunciado</string>
+    <string name="settings_offset">Desfase de audio</string>
+    <string name="settings_offset_value">%1$d ms</string>
+    <string name="settings_offset_help">Izquierda y derecha ajustan. Pulsa para volver a 0.</string>
+    <string name="standby_help">En el iPhone, abre un vídeo o música, toca AirPlay y elige este televisor.</string>
 </resources>

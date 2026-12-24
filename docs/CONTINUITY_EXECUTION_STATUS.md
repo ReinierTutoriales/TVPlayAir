@@ -1,12 +1,12 @@
 # TVPlayAir — Estado vivo de continuidad
 
-Última actualización: 2026-11-21. Rama de trabajo: `feat/direct-airplay-playback`.
+Última actualización: 2026-12-24. Rama de trabajo: `feat/direct-airplay-playback`.
 
 > Este documento es la **fuente operativa de verdad** para decidir el siguiente cambio. Separar siempre **observado en código**, **implementado**, **probado** y **pendiente**. Nunca convertir una hipótesis de rendimiento en una promesa.
 
 ## Norte de producto
 
-Recepción AirPlay en Android TV con presentación automática y minimalista: música con carátula y controles; vídeo directo inmersivo; duplicación de pantalla sin interferencias. Al cambiar de canción, app o modalidad, conservar la sesión de recepción y mostrar **solo** el medio actual, sin carátulas ni fotogramas antiguos. Buscar transiciones rápidas, pero medir antes de declarar latencia mínima. No implica implementar CarPlay ni controlar el ciclo de vida de las apps iOS.
+Recepción AirPlay en Android TV con presentación automática y minimalista: música con carátula y controles; vídeo directo inmersivo; sin duplicación de pantalla, desactivada desde el 2026-12-24. Al cambiar de canción, app o modalidad, conservar la sesión de recepción y mostrar **solo** el medio actual, sin carátulas ni fotogramas antiguos. Buscar transiciones rápidas, pero medir antes de declarar latencia mínima. No implica implementar CarPlay ni controlar el ciclo de vida de las apps iOS.
 
 ## Decisiones que mantenemos
 
@@ -186,3 +186,80 @@ En `d84a8b6`, después de un `/stop`, el iPhone confirmó un evento inverso con 
 El mismo registro muestra `/stop` seguido de un `/play` a los 598 y 712 ms. TVPlayAir reabría Oboe en ese intervalo y lo cerraba antes de preparar el siguiente vídeo. Para un `/stop` del emisor que retorna a reposo, el receptor aplaza hasta 850 ms la reapertura del audio previo. Un vídeo nuevo cancela la reapertura y un inicio RAOP notificado la adelanta. La duplicación y el fin natural del vídeo mantienen su transición habitual.
 
 La parada del emisor se respeta. En el tramo final de la captura no se observa una orden posterior de reproducción, y los avisos del HAL no demuestran un fallo del canal de control.
+
+## Auditoría 2026-12-24: solo vídeo directo y música
+
+Decisión de producto: dejar de ofrecer la duplicación de pantalla sin borrar su código. Se retiran los bits 7 (Screen), 8 (ScreenRotate) y 42 (códecs de espejo) de mDNS, `/info` y `/server-info`. El puerto 7100 no se abre y un `SETUP` de tipo 110 se rechaza.
+
+Todo lo siguiente está **implementado**. La validación en el TV está **pendiente**: puertas 10 a 14 de [HARDWARE_VALIDATION_v1.0.md](HARDWARE_VALIDATION_v1.0.md).
+
+| Fallo encontrado en el código | Corrección | Prueba automática |
+|---|---|---|
+| `/play` ignoraba `Start-Position-Seconds` y el vídeo empezaba en 0 | Se lee como segundos absolutos | JVM |
+| `playlistRemove` podía iniciar el elemento retirado | Se confirma sin reproducir | JVM (detección) |
+| El volumen del iPhone solo se registraba | Se aplica al PCM y se restablece con cada emisor | JVM (ganancia) |
+| Una excepción del decodificador AAC cerraba `:session` o dejaba silencio permanente | Se captura y se sustituye el decodificador, con reintentos limitados | No |
+| Una petición mal formada podía cerrar `:session` | Se registra y se cierra solo esa conexión | No |
+| El control se cerraba tras 30 s sin peticiones aunque siguiera la música o el vídeo | Se conserva mientras el medio de ese emisor sigue activo | JVM (parcial) |
+| `ANNOUNCE` con Apple Lossless se trataba como PCM y no se leía su clave | Se leen códec, tramas, clave FairPlay e IV; se rechazan claves RSA | JVM (SDP) |
+| mDNS no anunciaba ALAC (`cn=1`) | `cn=0,1,2,3` | JVM |
+| El servicio de audio podía detenerse antes de `startForeground()` | Se promociona siempre primero | No |
+| Al silenciar por foco de audio, el PCM antiguo quedaba en cola | Se descarta mientras está en silencio | Nativa |
+| Si fallaba la reapertura de Oboe tras un cambio de ruta, no había otro intento | Comprobación cada 2 s mientras hay audio activo | No |
+| Cualquier error de Media3 terminaba el vídeo | Recuperación limitada de red, directo atrasado y HLS sin extensión | JVM (decisión) |
+| Un fallo al resolver DACP dejaba sin controles | Hasta 4 intentos y preferencia por IPv4 | JVM (dirección) |
+
+Referencias: [UxPlay](https://github.com/FDH2/UxPlay) para claves y bits de AirPlay, que Apple no documenta públicamente · [errores de Media3](https://developer.android.com/media/media3/exoplayer/troubleshooting) · [ventana de directo](https://developer.android.com/media/media3/exoplayer/live-streaming) · [servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/launch) · [estados de MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
+
+No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el bit Screen. Si desaparece, revertir solo ese cambio.
+
+## Auditoría de interfaz y ciclo de vida, 2026-12-24
+
+**Implementado**, con validación en el TV **pendiente** (puertas 15 a 18).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| Al salir con música y terminar esta en segundo plano, el servicio cerraba la conexión. Al volver, la app quedaba sin recibir nada | Se abre una conexión nueva al volver |
+| Un cambio de HDR, resolución, tema o mando recreaba la pantalla durante la reproducción | `MainActivity` gestiona esos cambios sin recrearse |
+| La música que empezaba con la app en segundo plano no tenía servicio en primer plano | Se transfiere al servicio de audio |
+| Ajustes y espera pedían el foco antes de crear el botón | El foco se pide junto al elemento |
+| Mantener izquierda o derecha enviaba un salto por cada repetición | Los pasos se suman y se envía un solo salto |
+| El vídeo se cancelaba a los 15 s, menos que su propio tiempo de lectura con reintentos | 30 s, con indicador de carga y aviso si falla |
+| Avance y retroceso rápido no terminaban al soltar la tecla, y las teclas mantenidas repetían órdenes al iPhone | Se envía `playresume` al soltar y una sola orden por pulsación |
+| La telemetría hacía llamadas síncronas desde el hilo de interfaz | Binder `oneway` |
+| El APK de CI ejecutaba el audio nativo sin optimizar y en modo depurable | Compilación nativa `RelWithDebInfo` y APK no depurable salvo `-PtvplayairDebuggable` |
+
+La interfaz usa componentes de TV Material 3: panel lateral de ajustes con `ListItem` y `Switch`, iconos [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0), márgenes de 5 % y botones de ±10 s. Referencias: [diseño para TV](https://developer.android.com/design/ui/tv/guides/styles/layouts) · [navegación](https://developer.android.com/training/tv/start/navigation).
+
+Media3 1.12.0 corrige fallos de HLS al recargar segmentos y al buscar tras un cambio de calidad. Se usa la candidata rc02 hasta que se publique la estable.
+
+## Cambios entre apps y bloqueo del iPhone, 2026-12-24
+
+**Regla:** en el TV manda lo último que suena, sea cual sea la app o el navegador que lo envía. **Implementado**, con validación en el TV **pendiente** (puertas 19 a 22).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| La música de otra app no retiraba el vídeo, así que el TV seguía en la app anterior | El audio audible y sostenido (1,5 s) termina el vídeo y toma el TV |
+| Al terminar un vídeo reaparecía la música anterior, porque su sesión RAOP seguía abierta | Un vídeo nuevo retira esa música. Solo vuelve si suena otra vez (0,8 s) |
+| Una app en segundo plano podía recuperar el TV con `/action` | Solo un `/play` explícito cambia de app |
+| Con la música en pausa y el iPhone bloqueado, el control se cerraba a los 30 s | La sesión dueña del audio no caduca por silencio |
+| Entre dos vídeos, el control se cerraba a los 30 s aunque la app siguiera conectada | Se mantiene mientras siga abierto el canal inverso |
+| Un evento sin confirmar en 5 s cerraba el canal inverso y dejaba a YouTube sin listas HLS | 30 s |
+| Al cambiar de app dentro de la misma sesión de audio, el título nuevo se descartaba si su reloj RTP era menor, y seguía el anterior | `FLUSH` acepta un reloj nuevo; un elemento sin título borra el anterior |
+
+Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos). Los umbrales de `AudioTakeover` son una estimación; ajustarlos con registros de `event=takeover` en el TV.
+
+## Pantalla de música y carátulas, 2026-12-24
+
+**Implementado**, con validación en el TV **pendiente** (puertas 23 y 24).
+
+| Fallo encontrado | Corrección |
+|---|---|
+| La carátula se reducía a menos de 512 px y 192 KB, y el TV la ampliaba | Se conserva la que envía el iPhone; solo se reduce a partir de 2160 px o 2 MB |
+| Las carátulas de más de 512 KB se descartaban al recibirlas | El límite sube a 4 MB |
+| Si la carátula llegaba antes que el título, se descartaba | Se asocia a su canción al recibirla, no al terminar de decodificarla |
+| Una carátula ilegible dejaba la anterior en pantalla | Se quita la anterior |
+| Un elemento con nombres vacíos dejaba el título anterior | Sustituye al anterior |
+| Varias carátulas seguidas podían llenar el búfer de Binder y perder la nueva | Viajan por `SharedMemory` |
+
+La pantalla usa el color principal de la carátula como fondo y muestra portada, título, artista, progreso y controles. El progreso es el que envía el iPhone (`progress:`) y se detiene con `FLUSH`.

@@ -2,6 +2,7 @@ package com.tvplayair.receiver.session
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.Log
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import java.io.BufferedInputStream
@@ -34,13 +35,17 @@ internal class RaopRtspServer(
     private val mirrorReceiver: AirPlayMirrorStreamReceiver? = null,
     private val connectionCrypto: () -> AirPlayConnectionCrypto,
     private val sharedGenerationId: AtomicInteger = AtomicInteger(1),
-    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null
+    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
+    onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
+        private const val ARTWORK_SIDE = 1_080
+        private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
         private const val TAG = "RaopRtspServer"
         const val DEFAULT_RAOP_PORT = 5000
         private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val MAX_BUFFERED_BODY_BYTES = 512 * 1024
+        // Covers in full quality often exceed 512 KB. A larger body is drained and lost.
+        private const val MAX_BUFFERED_BODY_BYTES = 4 * 1024 * 1024
         private const val MAX_DRAIN_BODY_BYTES = 16 * 1024 * 1024
         private const val CLIENT_SO_TIMEOUT_MS = 30_000
         private const val PUBLIC_METHODS =
@@ -68,7 +73,7 @@ internal class RaopRtspServer(
 
     private val running = AtomicBoolean(false)
     private val generationId = sharedGenerationId
-    private val nowPlaying = RaopNowPlayingSession { metadata ->
+    private val nowPlaying = RaopNowPlayingSession(nowMs = SystemClock::elapsedRealtime) { metadata ->
         listener.onNowPlaying(metadata, generationId.get())
     }
     private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -83,7 +88,7 @@ internal class RaopRtspServer(
     ) { runnable ->
         Thread(runnable, "TVPlayAir-RtspClient").apply { isDaemon = true }
     }
-    private val audioReceiver = RaopAudioRtpReceiver()
+    private val audioReceiver = RaopAudioRtpReceiver(onPcm = onPcm)
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->
         activeSockets.any { !it.isClosed && it.inetAddress == peer }
@@ -93,6 +98,7 @@ internal class RaopRtspServer(
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var currentVolumeDb: Float = 0.0f
+    private var volumeOwner: AirPlayConnectionCrypto? = null // Guarded by nowPlaying.
     private var acceptThread: Thread? = null
 
     fun start(port: Int = DEFAULT_RAOP_PORT): Boolean {
@@ -151,6 +157,7 @@ internal class RaopRtspServer(
 
     private fun handleSession(client: Socket) {
         activeSockets.add(client)
+        enableSenderKeepAlive(client)
         try {
             client.use { socket ->
                 connectionCrypto().use { crypto ->
@@ -177,8 +184,10 @@ internal class RaopRtspServer(
             var pendingHeader = firstHeader
             while (running.get()) {
                 val headerText = pendingHeader ?: readRtspControlHeader(input, MAX_HEADER_BYTES) {
-                    val keepControl = running.get() && mirrorReceiver?.hasRecentVideo(source) == true
-                    if (keepControl) Log.i(TAG, "RTSP control idle while its mirror transport is producing video")
+                    val keepControl = running.get() && (mirrorReceiver?.hasRecentVideo(source) == true ||
+                        // Paused music sends nothing. Closing here loses the route on the iPhone.
+                        nowPlaying.isOwner(source))
+                    if (keepControl) Log.i(TAG, "RTSP control idle while its media session is open")
                     keepControl
                 }?.toString(StandardCharsets.UTF_8)
                 if (headerText == null) {
@@ -254,6 +263,10 @@ internal class RaopRtspServer(
                 else -> "rtsp_io_error"
             }
             Log.i(TAG, "RTSP connection ended for $peer (${error.javaClass.simpleName})")
+        } catch (error: RuntimeException) {
+            // One malformed request must not take down the whole :session process.
+            endReason = "rtsp_internal_error"
+            Log.e(TAG, "RTSP connection failed for $peer", error)
         } finally {
             endControlSession(source, endReason)
         }
@@ -284,7 +297,8 @@ internal class RaopRtspServer(
                         maxWidth = cfg.maxWidth,
                         maxHeight = cfg.maxHeight,
                         hevcEnabled = cfg.hevcEnabled,
-                        maxFps = cfg.maxFps
+                        maxFps = cfg.maxFps,
+                        mirroringEnabled = cfg.mirroringEnabled
                     )
                     Log.i(TAG, "-> GET /info 200 OK bplist00 (${bin.size}B)")
                     output.write(
@@ -297,8 +311,14 @@ internal class RaopRtspServer(
                 }
             }
             "ANNOUNCE" -> {
-                source.announcedAudioSdp = String(request.body, StandardCharsets.UTF_8)
-                output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
+                val sdp = String(request.body, StandardCharsets.UTF_8)
+                if (parseAnnouncedAudio(sdp).needsRsaKey) {
+                    Log.w(TAG, "-> ANNOUNCE 406: RSA audio keys are not supported")
+                    output.write(RtspMessageParser.formatResponse(406, "Not Acceptable", cseq))
+                } else {
+                    source.announcedAudioSdp = sdp
+                    output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
+                }
             }
             "POST" -> {
                 when {
@@ -367,7 +387,7 @@ internal class RaopRtspServer(
                             null
                         } else {
                             val started = startAudioTransport(source, request, peer, transport.controlPort) {
-                                source.announcedAudioSdp?.let(::configureFromSdp)
+                                source.announcedAudioSdp?.let { configureFromSdp(source, it) }
                             }
                             if (started) {
                                 RtspMessageParser.formatAudioSetupTransport(
@@ -432,24 +452,27 @@ internal class RaopRtspServer(
                     }
                     "image/jpeg", "image/png" -> {
                         val rawArtwork = request.body.copyOf()
-                        val itemGen = nowPlaying.itemGenerationFor(source)
+                        val itemGen = nowPlaying.beginArtwork(source, timestamp)
                         if (itemGen != null) {
                             artworkExecutor.execute {
-                                artworkThumbnail(rawArtwork)?.let { thumb ->
-                                    nowPlaying.artwork(source, timestamp, thumb, itemGen)
-                                }
+                                // An unreadable cover must not leave the previous one.
+                                nowPlaying.artwork(source, timestamp, displayArtwork(rawArtwork), itemGen)
                             }
                         }
                     }
                     "image/none" -> {
-                        val itemGen = nowPlaying.itemGenerationFor(source)
+                        val itemGen = nowPlaying.beginArtwork(source, timestamp)
                         if (itemGen != null) {
                             artworkExecutor.execute {
                                 nowPlaying.artwork(source, timestamp, null, itemGen)
                             }
                         }
                     }
-                    "text/parameters", null -> nowPlaying.withOwner(source) { updateVolume(request.body) }
+                    "text/parameters", null -> {
+                        nowPlaying.withOwner(source) { updateVolume(request.body) }
+                        RaopMetadataParser.progress(String(request.body, StandardCharsets.UTF_8))
+                            ?.let { nowPlaying.progress(source, it) }
+                    }
                 }
                 output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
             }
@@ -506,6 +529,12 @@ internal class RaopRtspServer(
         val generation = generationId.get() + 1
         if (!audioReceiver.start(peer, controlPort, source, generation, configureDecoder)) return false
         generationId.set(generation)
+        if (volumeOwner !== source) {
+            // The previous sender's level must not carry over to a new one.
+            volumeOwner = source
+            currentVolumeDb = 0f
+            audioReceiver.setVolume(1f)
+        }
         Log.i(TAG, "RAOP UDP ready generation=$generation audio=${audioReceiver.localAudioPort} " +
             "control=${audioReceiver.localControlPort}")
         nowPlaying.activate(source, remoteFor(request)) {
@@ -523,39 +552,30 @@ internal class RaopRtspServer(
             }
         }
         RtspMessageParser.parseVolumeLinear(bodyText)?.let { gain ->
+            audioReceiver.setVolume(gain)
             Log.i(TAG, "RAOP volume update: linear=$gain (db=$currentVolumeDb)")
         }
     }
 
-    private fun artworkThumbnail(bytes: ByteArray): ByteArray? {
+    /** Keeps the sender's cover, except when it is far larger than a TV can show. */
+    private fun displayArtwork(bytes: ByteArray): ByteArray? {
         if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
         if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) return null
-        val targetSide = 512
-        val maxBytes = 192 * 1024
-        if (largestSide <= targetSide && bytes.size <= maxBytes) return bytes
+        val shortestSide = minOf(bounds.outWidth, bounds.outHeight)
+        if (shortestSide < 2 * ARTWORK_SIDE && bytes.size <= MAX_ARTWORK_BYTES) return bytes
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = 1
-            while (largestSide / (inSampleSize * 2) >= targetSide) inSampleSize *= 2
+            while (shortestSide / (inSampleSize * 2) >= ARTWORK_SIDE) inSampleSize *= 2
         }
-        val output = ByteArrayOutputStream()
-        while (true) {
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-            try {
-                for (quality in intArrayOf(85, 70, 55)) {
-                    output.reset()
-                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output) &&
-                        output.size() <= maxBytes
-                    ) return output.toByteArray()
-                }
-            } finally {
-                bitmap.recycle()
-            }
-            if (largestSide / options.inSampleSize <= 256) return output.toByteArray().takeIf { it.isNotEmpty() }
-            options.inSampleSize *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return try {
+            val output = ByteArrayOutputStream()
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) output.toByteArray() else null
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -591,6 +611,11 @@ internal class RaopRtspServer(
             source.mediaSessionId = it
         }
         val streams = airPlaySetupStreams(parsed)
+        if (!configProvider().mirroringEnabled && streams.any { it["type"] == 110L }) {
+            Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=mirror event=setup_rejected reason=disabled")
+            output.write(RtspMessageParser.formatResponse(455, "Method Not Valid in This State", cseq))
+            return
+        }
         val responseMap = if (streams.isEmpty()) {
             mapOf(
                 "eventPort" to AirPlayTimingAndEventServers.DEFAULT_EVENT_PORT.toLong(),
@@ -647,9 +672,9 @@ internal class RaopRtspServer(
             mapOf("dataPort" to AirPlayMirrorStreamReceiver.DEFAULT_MIRROR_PORT.toLong(), "type" to 110L)
         }
         96L -> { // AirPlay Audio stream
-            val sampleRate = (stream["sr"] as? Long)?.toInt() ?: PcmResampler.TARGET_SAMPLE_RATE
+            val sampleRate = airPlayStreamNumber(stream, "sr", SAMPLE_RATES, PcmResampler.TARGET_SAMPLE_RATE)
             val ct = (stream["ct"] as? Long)?.toInt() ?: 8
-            val spf = (stream["spf"] as? Long)?.toInt() ?: 480
+            val spf = airPlayStreamNumber(stream, "spf", 1L..4_096L, 480)
             val shk = (stream["shk"] as? ByteArray)?.takeIf { it.size >= 16 }?.copyOfRange(0, 16)
             val rawKey = source.fairplayAesKey ?: shk
             val ecdhSecret = source.pairing.sharedSecret
@@ -701,15 +726,20 @@ internal class RaopRtspServer(
         else -> null
     }
 
-    private fun configureFromSdp(sdp: String) {
-        val lower = sdp.lowercase(Locale.US)
-        val codec = when {
-            lower.contains("aac-eld") || lower.contains("mpeg4-generic") -> RaopAudioCodec.AAC_ELD
-            lower.contains("l16/44100") -> RaopAudioCodec.PCM_L16_44K1
-            else -> RaopAudioCodec.PCM_L16_48K
+    private fun configureFromSdp(source: AirPlayConnectionCrypto, sdp: String) {
+        val audio = parseAnnouncedAudio(sdp)
+        val key = audio.fairPlayKey?.let(source.fairPlay::decryptKey)
+        val pairedKey = source.pairing.sharedSecret?.takeIf { it.size >= 16 }?.let { secret ->
+            key?.let { AirPlayPairingSession.sha512Trunc16(it, secret) }
         }
-        val rate = if (lower.contains("/44100")) 44100 else PcmResampler.TARGET_SAMPLE_RATE
-        audioReceiver.configureSession(codec = codec, sampleRate = rate)
+        audioReceiver.configureSession(
+            codec = audio.codec,
+            sampleRate = audio.sampleRate,
+            sessionAesKey = key,
+            sessionAesIv = audio.aesIv,
+            samplesPerFrame = audio.samplesPerFrame,
+            alternateAesKey = pairedKey
+        )
     }
 
     private fun readExact(input: BufferedInputStream, length: Int): ByteArray {
@@ -741,6 +771,12 @@ internal fun airPlaySetupStreams(plist: Map<*, *>?): List<Map<*, *>> =
         .filter { it["type"] == 96L || it["type"] == 110L }
         .distinctBy { it["type"] }
 
+
+private val SAMPLE_RATES = PcmResampler.MIN_SOURCE_SAMPLE_RATE.toLong()..192_000L
+
+/** These values size the audio buffers, so one that no sender uses must not reach the decoder. */
+internal fun airPlayStreamNumber(stream: Map<*, *>, key: String, range: LongRange, default: Int): Int =
+    (stream[key] as? Long)?.takeIf { it in range }?.toInt() ?: default
 
 internal enum class AirPlayTeardownScope { AUDIO, MIRROR, SESSION }
 

@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.net.InetAddress
 
 class DacpControllerTest {
 
@@ -56,6 +57,17 @@ class DacpControllerTest {
         assertNull(DacpRequestBuilder.buildRequest("", 3689, "123", DacpCommand.PLAY))
         assertNull(DacpRequestBuilder.buildRequest("192.168.1.2", 0, "123", DacpCommand.PLAY))
         assertNull(DacpRequestBuilder.buildRequest("192.168.1.2", 3689, "", DacpCommand.PLAY))
+    }
+
+    @Test
+    fun prefersAnAddressThatWorksInAnHttpUrl() {
+        val linkLocal = InetAddress.getByName("fe80::1")
+        val global = InetAddress.getByName("2001:db8::5")
+        val ipv4 = InetAddress.getByName("192.168.1.42")
+        assertEquals(ipv4, preferredDacpAddress(listOf(linkLocal, global, ipv4)))
+        assertEquals(global, preferredDacpAddress(listOf(linkLocal, global)))
+        assertEquals(linkLocal, preferredDacpAddress(listOf(linkLocal)))
+        assertNull(preferredDacpAddress(emptyList()))
     }
 
     @Test

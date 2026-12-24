@@ -1,5 +1,7 @@
 package com.tvplayair.receiver.ui
 
+import com.tvplayair.receiver.network.ResolutionPreset
+
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.audio.OboeAudioConsumer
@@ -201,5 +203,18 @@ class TvOverlayStateTest {
         val toggled = initial.toggleResolution().toggleHevc()
         assertEquals(ResolutionPreset.FHD_1080P, toggled.resolutionPreset)
         assertFalse(toggled.hevcEnabled)
+    }
+
+    @Test
+    fun loadingIsShownWhileVideoStartsOrRefillsItsBuffer() {
+        val buffering = DirectPlaybackTelemetry(100.0, 5.0, 0f, isPlaying = false, isBuffering = true)
+        val starting = TvOverlayState().withPresentation(PresentationState.SWITCHING_TO_DIRECT)
+        assertTrue(starting.showingVideoLoading)
+
+        val active = starting.withPresentation(PresentationState.DIRECT_ACTIVE)
+        assertFalse(active.showingVideoLoading)
+        assertTrue(active.withDirectTelemetry(buffering).showingVideoLoading)
+        assertFalse(active.withDirectTelemetry(buffering.copy(audioOnly = true)).showingVideoLoading)
+        assertFalse(active.withDirectTelemetry(buffering).withPresentation(PresentationState.IDLE).showingVideoLoading)
     }
 }

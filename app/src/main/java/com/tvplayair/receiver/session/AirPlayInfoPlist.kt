@@ -1,6 +1,7 @@
 package com.tvplayair.receiver.session
 
 import com.tvplayair.receiver.network.MdnsTxtRecords
+import com.tvplayair.receiver.network.SCREEN_MIRRORING_ENABLED
 
 /**
  * Generates AirPlay GET /info (binary bplist00) and GET /server-info (XML plist)
@@ -15,14 +16,15 @@ object AirPlayInfoPlist {
         maxWidth: Int,
         maxHeight: Int,
         hevcEnabled: Boolean,
-        maxFps: Int
+        maxFps: Int,
+        mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
     ): Map<String, Any> {
         val width = maxWidth.toLong()
         val height = maxHeight.toLong()
         return linkedMapOf(
             "deviceID" to deviceId,
             "macAddress" to deviceId,
-            "features" to MdnsTxtRecords.airPlayFeatures(hevcEnabled),
+            "features" to MdnsTxtRecords.airPlayFeatures(hevcEnabled, mirroringEnabled),
             "model" to MdnsTxtRecords.AIRPLAY_MODEL,
             "sourceVersion" to "220.68",
             "statusFlags" to STATUS_FLAGS.toLong(),
@@ -65,16 +67,24 @@ object AirPlayInfoPlist {
         maxWidth: Int,
         maxHeight: Int,
         hevcEnabled: Boolean,
-        maxFps: Int
-    ): ByteArray = BinaryPlistWriter.encode(buildInfoMap(deviceId, maxWidth, maxHeight, hevcEnabled, maxFps))
+        maxFps: Int,
+        mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
+    ): ByteArray = BinaryPlistWriter.encode(
+        buildInfoMap(deviceId, maxWidth, maxHeight, hevcEnabled, maxFps, mirroringEnabled)
+    )
 
-    fun formatServerInfoXml(deviceId: String): String = buildString {
+    fun formatServerInfoXml(
+        deviceId: String,
+        mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
+    ): String = buildString {
+        val features = if (mirroringEnabled) SERVER_INFO_FEATURES
+        else MdnsTxtRecords.withoutMirroring(SERVER_INFO_FEATURES)
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ")
         append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
         append("<plist version=\"1.0\">\n<dict>\n")
         append("  <key>deviceid</key><string>").append(deviceId).append("</string>\n")
-        append("  <key>features</key><integer>").append(SERVER_INFO_FEATURES).append("</integer>\n")
+        append("  <key>features</key><integer>").append(features).append("</integer>\n")
         append("  <key>model</key><string>").append(MdnsTxtRecords.AIRPLAY_MODEL).append("</string>\n")
         append("  <key>protovers</key><string>1.0</string>\n")
         append("  <key>srcvers</key><string>220.68</string>\n")

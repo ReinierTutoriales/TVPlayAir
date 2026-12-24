@@ -316,7 +316,10 @@ class RtspAndRtpParserTest {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
         }
         val ctrCiphertext = ctrEnc.doFinal(plaintext)
-        val decryptedCtr = SessionCrypto.decryptMirrorVideoCtr(key, iv, ctrCiphertext)
+        val ctrDecoder = AirPlayMirrorStreamReceiver.createCtrCipher(key, iv)
+        // The second packet continues the same counter, even across a partial AES block.
+        val decryptedCtr = ctrDecoder.update(ctrCiphertext, 0, 7) +
+            ctrDecoder.update(ctrCiphertext, 7, ctrCiphertext.size - 7)
         assertArrayEquals(plaintext, decryptedCtr)
     }
 
@@ -365,5 +368,21 @@ class RtspAndRtpParserTest {
 
         val vol = String(RtspMessageParser.formatVolumeBody(-12.5f), Charsets.US_ASCII)
         assertEquals("volume: -12.500000\r\n", vol)
+    }
+
+    @Test
+    fun streamNumbersOutsideTheAudioLimitsUseTheDefault() {
+        fun frames(value: Any?) = airPlayStreamNumber(mapOf("spf" to value), "spf", 1L..4_096L, 480)
+        assertEquals(1_024, frames(1_024L))
+        // Converted to Int first, this value would become 352.
+        for (invalid in listOf(0L, -1L, 4_097L, (1L shl 32) + 352L, "352", null)) assertEquals(480, frames(invalid))
+    }
+
+    @Test
+    fun positionsAndRatesMustBeFinite() {
+        assertEquals(12.5, AirPlayHttpRequestParser.parseQueryDouble("/scrub?position=12.5", "position")!!, 0.0)
+        for (invalid in listOf("NaN", "Infinity", "1e999", "")) {
+            assertNull(AirPlayHttpRequestParser.parseQueryDouble("/scrub?position=$invalid", "position"))
+        }
     }
 }

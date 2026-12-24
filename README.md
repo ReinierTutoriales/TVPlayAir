@@ -2,7 +2,7 @@
 
 Receptor AirPlay independiente, libre y modular para Android TV.
 
-Entrega calidad nativa 4K/HEVC/HDR, transición limpia entre espejo de pantalla y reproducción directa de video web, audio estable y control desde el mando de la TV, respetando las limitaciones reales de hardware (VPU y Binder).
+Entrega calidad nativa 4K/HEVC/HDR, reproducción directa de video web, música y audio estables y control desde el mando de la TV, respetando las limitaciones reales de hardware (VPU y Binder).
 
 ## Instalar o desinstalar desde Windows
 
@@ -19,9 +19,25 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\TVPlayAir.ps1
 
 También puedes usar la ruta completa entre comillas desde cualquier directorio. El script busca las Platform-Tools junto a su propio archivo y comprueba que ADB se pueda ejecutar antes de pedir la IP. Usa `-CheckDependencies` para ejecutar solo esa comprobación, sin conectarte a ningún dispositivo.
 
-La instalación o actualización conserva los datos si el APK tiene la misma firma. La desinstalación pide confirmación antes de borrar los datos del perfil activo. Puedes conceder desde el menú los permisos declarados de notificaciones y de apertura sobre otras apps.
+Android conserva los datos al actualizar con un APK de versión compatible y firmado con la misma clave. Los APK de depuración de GitHub Actions pueden tener firmas distintas entre ejecuciones. Para instalaciones que deban conservar los datos entre versiones, usa el [APK firmado](#generar-un-apk-firmado). La desinstalación pide confirmación antes de borrar los datos del perfil activo. Puedes conceder desde el menú los permisos declarados de notificaciones y de apertura sobre otras apps.
 
 En algunos televisores, «Depuración USB» por sí sola no habilita ADB por red. Usa «Depuración inalámbrica» si el firmware ofrece emparejamiento con código. En el modo TCP/IP clásico, usa el puerto indicado por el televisor o actívalo primero mediante USB autorizado si tu equipo lo requiere. [Guía oficial de ADB](https://developer.android.com/tools/adb)
+
+## Generar un APK firmado
+
+El workflow **Signed APK** se ejecuta manualmente desde `main` y entrega un APK como artefacto de la ejecución. Indica un `versionCode` mayor que el de la última versión distribuida y su `versionName`. El nombre de paquete se conserva.
+
+Configura el entorno `apk-signing` de GitHub Actions con acceso limitado a `main`. Usa siempre el almacén de claves de distribución a cargo del propietario y guarda una copia fuera del repositorio.
+
+| Configuración del entorno | Valor |
+|---|---|
+| Secreto `TVPLAYAIR_KEYSTORE_BASE64` | Almacén de claves de distribución codificado en Base64 |
+| Secreto `TVPLAYAIR_KEYSTORE_PASSWORD` | Contraseña del almacén |
+| Secreto `TVPLAYAIR_KEY_PASSWORD` | Contraseña de la clave |
+| Variable `TVPLAYAIR_KEY_ALIAS` | Alias de la clave |
+| Variable `TVPLAYAIR_SIGNER_SHA256` | SHA-256 del certificado de distribución, 64 dígitos hexadecimales sin separadores |
+
+La ejecución verifica la firma y compara el SHA-256 del certificado antes de subir el APK como artefacto. Si el televisor tiene un APK de depuración con otro certificado, el cambio a la primera versión firmada requiere reinstalar TVPlayAir. La desinstalación borra los datos del perfil seleccionado.
 
 ## Documentación
 
@@ -35,11 +51,13 @@ En algunos televisores, «Depuración USB» por sí sola no habilita ADB por red
 | Incluido | Excluido (v2.0) |
 |----------|-----------------|
 | Proceso aislado `:session` + SharedMemory SPSC | Reemplazo del motor C por Rust/Kotlin puro |
-| Espejo 4K/HEVC (MediaCodec Low-Latency) | GLSurfaceView / OpenGL ES (PiP y Split-Screen) |
+| Vídeo directo y música por AirPlay, sin duplicar pantalla | GLSurfaceView / OpenGL ES (PiP y Split-Screen) |
 | Video web directo 4K HDR (Media3 ExoPlayer) | Mezclador multi-bus con ducking |
-| Audio PCM 48 kHz (FFmpeg → Oboe) + offset ± ms | Reloj PTP multiroom |
+| Audio PCM 48 kHz (ALAC nativo / AAC MediaCodec → Oboe) + offset ± ms | Reloj PTP multiroom |
 | DACP obligatorio | USB CDC-NCM |
 | | Emparejamiento HomeKit persistente |
+
+La duplicación de pantalla está desactivada. El receptor no la anuncia al iPhone, no abre su puerto y rechaza su negociación. El código se conserva y se reactiva con `SCREEN_MIRRORING_ENABLED` en `MdnsAdvertiser.kt`.
 
 ## Arquitectura (3 capas)
 
@@ -50,5 +68,5 @@ En algunos televisores, «Depuración USB» por sí sola no habilita ADB por red
 ## Requisitos
 
 - minSdk 29, targetSdk 35
-- NDK r27+, CMake 3.22+
+- NDK 30.0.16248370, CMake 4.1.2
 - Kotlin DSL, Jetpack Compose for TV, Media3, Oboe

@@ -16,12 +16,25 @@ android {
         applicationId = "com.tvplayair.receiver"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("tvplayairVersionCode").getOrElse("1").toInt()
+        versionName = providers.gradleProperty("tvplayairVersionName").getOrElse("0.1.0")
 
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            // CI hands this APK to real TVs. Debuggable code and -O0 audio callbacks stutter there.
+            // Pass -PtvplayairDebuggable to attach a debugger.
+            isDebuggable = providers.gradleProperty("tvplayairDebuggable").isPresent
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+                }
             }
         }
     }
@@ -47,6 +60,7 @@ android {
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.tv.material)
     implementation(libs.oboe)

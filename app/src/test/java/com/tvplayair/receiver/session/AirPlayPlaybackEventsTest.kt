@@ -214,4 +214,54 @@ class AirPlayPlaybackEventsTest {
             assertEquals(listOf(AirPlayPlaybackEvents.State.STOPPED), channel.events.map { it.state })
         }
     }
+
+    @Test
+    fun musicRetiresTheVideoAndItsAppCannotReturnByItself() {
+        val events = AirPlayPlaybackEvents()
+        val youtube = AirPlayPlaybackEvents.SessionKey("phone", "youtube")
+        var id = 0L
+        var retired = 0L
+        events.start(youtube) { id = it }
+        events.yieldToAudio(id - 1) { retired = it }
+        assertEquals(0L, retired)
+
+        events.yieldToAudio(id) { retired = it }
+        assertEquals(id, retired)
+        assertNull(events.playingId())
+        assertFalse(events.start(youtube, explicit = false))
+        assertTrue(events.start(youtube))
+    }
+
+    @Test
+    fun aBackgroundAppCannotReplaceTheCurrentVideoWithoutPlay() {
+        val events = AirPlayPlaybackEvents()
+        val youtube = AirPlayPlaybackEvents.SessionKey("phone", "youtube")
+        val other = AirPlayPlaybackEvents.SessionKey("phone", "other")
+        var current = 0L
+        events.start(youtube)
+        events.start(other) { current = it }
+
+        assertFalse(events.start(youtube, explicit = false))
+        assertFalse(events.start(AirPlayPlaybackEvents.SessionKey("phone", "third"), explicit = false))
+        assertEquals(current, events.playingId())
+        // The app on screen can still advance its own playlist.
+        assertTrue(events.start(other, explicit = false))
+
+        events.finish(events.playingId()!!)
+        assertFalse(events.start(youtube, explicit = false))
+    }
+
+    @Test
+    fun controlStaysOpenWhileTheSenderKeepsItsReverseChannel() {
+        val events = AirPlayPlaybackEvents()
+        Socket().use { socket ->
+            val channel = AirPlayPlaybackEvents.Channel(AirPlayPlaybackEvents.SessionKey("phone", "app"), socket)
+            assertFalse(events.isSessionOpenFor("phone"))
+            events.attach(channel)
+            assertTrue(events.isSessionOpenFor("phone"))
+            assertFalse(events.isSessionOpenFor("tablet"))
+            events.detach(channel)
+            assertFalse(events.isSessionOpenFor("phone"))
+        }
+    }
 }

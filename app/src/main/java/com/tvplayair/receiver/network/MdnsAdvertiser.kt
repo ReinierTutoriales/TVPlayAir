@@ -13,6 +13,12 @@ import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.session.ReceiverAvailability
 import java.util.UUID
 
+/**
+ * Screen mirroring is switched off: TVPlayAir receives direct video and audio only.
+ * The mirroring code stays in place. Set this to true to advertise and accept it again.
+ */
+internal const val SCREEN_MIRRORING_ENABLED = false
+
 data class AirPlayAdvertiseConfig(
     val serviceName: String = "TVPlayAir",
     val deviceId: String = "58:55:CA:1A:E2:88",
@@ -22,20 +28,29 @@ data class AirPlayAdvertiseConfig(
     val maxHeight: Int = 2160,
     val hevcEnabled: Boolean = true,
     val piUuid: String = UUID.randomUUID().toString(),
-    val publicKeyHex: String = "0".repeat(64)
+    val publicKeyHex: String = "0".repeat(64),
+    val mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED
 )
 
 object MdnsTxtRecords {
     const val AIRPLAY_SERVICE_TYPE = "_airplay._tcp."
     const val RAOP_SERVICE_TYPE = "_raop._tcp."
     private const val AIRPLAY_FEATURES = (0x1CL shl 32) or 0x5A7FFFF3L
+    // Bit 7 is Screen and bit 8 is ScreenRotate. Bit 42 only applies to mirroring codecs.
+    private const val SCREEN_MIRRORING = (1L shl 7) or (1L shl 8)
     private const val SCREEN_MULTI_CODEC = 1L shl 42
 
-    fun airPlayFeatures(hevcEnabled: Boolean): Long =
-        if (hevcEnabled) AIRPLAY_FEATURES or SCREEN_MULTI_CODEC else AIRPLAY_FEATURES
+    fun withoutMirroring(features: Long): Long =
+        features and (SCREEN_MIRRORING or SCREEN_MULTI_CODEC).inv()
 
-    private fun featureTxt(hevcEnabled: Boolean): String {
-        val features = airPlayFeatures(hevcEnabled)
+    fun airPlayFeatures(hevcEnabled: Boolean, mirroringEnabled: Boolean = SCREEN_MIRRORING_ENABLED): Long = when {
+        !mirroringEnabled -> withoutMirroring(AIRPLAY_FEATURES)
+        hevcEnabled -> AIRPLAY_FEATURES or SCREEN_MULTI_CODEC
+        else -> AIRPLAY_FEATURES
+    }
+
+    private fun featureTxt(config: AirPlayAdvertiseConfig): String {
+        val features = airPlayFeatures(config.hevcEnabled, config.mirroringEnabled)
         val low = (features and 0xFFFFFFFFL).toString(16).uppercase()
         val high = (features ushr 32).toString(16).uppercase()
         return "0x$low,0x$high"
@@ -46,7 +61,7 @@ object MdnsTxtRecords {
     fun buildAirPlayTxt(config: AirPlayAdvertiseConfig): Map<String, String> = linkedMapOf(
         "acl" to "0",
         "deviceid" to config.deviceId,
-        "features" to featureTxt(config.hevcEnabled),
+        "features" to featureTxt(config),
         "flags" to AIRPLAY_FLAGS,
         "model" to AIRPLAY_MODEL,
         "overscanned" to "0",
@@ -75,10 +90,10 @@ object MdnsTxtRecords {
     fun buildRaopTxt(config: AirPlayAdvertiseConfig): Map<String, String> = linkedMapOf(
         "am" to AIRPLAY_MODEL,
         "ch" to "2",
-        "cn" to "0,2,3",
+        "cn" to "0,1,2,3", // PCM, ALAC, AAC-LC, AAC-ELD
         "da" to "true",
         "et" to "0,3,5",
-        "ft" to featureTxt(config.hevcEnabled),
+        "ft" to featureTxt(config),
         "md" to "0,1,2",
         "pk" to config.publicKeyHex,
         "pw" to "false",
@@ -225,6 +240,7 @@ class MdnsAdvertiser(
         a.airPlayPort == b.airPlayPort &&
         a.raopPort == b.raopPort &&
         a.hevcEnabled == b.hevcEnabled &&
+        a.mirroringEnabled == b.mirroringEnabled &&
         a.piUuid == b.piUuid &&
         a.publicKeyHex == b.publicKeyHex
 

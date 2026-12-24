@@ -306,7 +306,8 @@ internal class RaopRtpJitterBuffer(
  * and writes into the lock-free audio SharedRingBuffer.
  */
 class RaopAudioRtpReceiver(
-    private val payloadObserver: ((ByteArray, Int) -> Unit)? = null
+    private val payloadObserver: ((ByteArray, Int) -> Unit)? = null,
+    onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
         private const val TAG = "RaopAudioRtpReceiver"
@@ -365,7 +366,7 @@ class RaopAudioRtpReceiver(
     }
 
     private val running = AtomicBoolean(false)
-    private val decoder = RaopAudioDecoder()
+    private val decoder = RaopAudioDecoder(onPcm)
     private val jitterBuffer = RaopRtpJitterBuffer()
     private val decodeLock = Any()
     @Volatile
@@ -400,6 +401,8 @@ class RaopAudioRtpReceiver(
         get() = activeTransport?.controlSocket?.localPort ?: 0
 
     internal fun currentTransportForTest(): TransportSession? = activeTransport
+
+    fun setVolume(gain: Float) = decoder.setVolume(gain)
 
     fun configureSession(
         codec: RaopAudioCodec,

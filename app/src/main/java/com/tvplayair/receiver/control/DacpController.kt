@@ -3,8 +3,12 @@ package com.tvplayair.receiver.control
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URL
 import java.util.Locale
@@ -76,6 +80,12 @@ object DacpRequestBuilder {
     }
 }
 
+/** IPv6 link-local addresses need a scope that does not survive in an HTTP URL. */
+internal fun preferredDacpAddress(addresses: List<InetAddress>): InetAddress? =
+    addresses.firstOrNull { it is Inet4Address }
+        ?: addresses.firstOrNull { !it.isLinkLocalAddress }
+        ?: addresses.firstOrNull()
+
 /**
  * Mandatory bidirectional DACP remote controller.
  * Resolves the Apple device's _dacp._tcp service (iTunes_Ctrl_<DACP-ID>) and sends
@@ -89,7 +99,11 @@ class DacpController(
         private const val TAG = "DacpController"
         private const val CONNECT_TIMEOUT_MS = 2_000
         private const val READ_TIMEOUT_MS = 2_000
+        private const val MAX_RESOLVE_ATTEMPTS = 4
+        private const val RESOLVE_RETRY_DELAY_MS = 750L
     }
+
+    private val retryHandler = Handler(Looper.getMainLooper())
 
     private val nsdManager: NsdManager? =
         context.applicationContext.getSystemService(NsdManager::class.java)
@@ -219,15 +233,27 @@ class DacpController(
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveService(manager: NsdManager, serviceInfo: NsdServiceInfo, generation: Long) {
+    private fun resolveService(
+        manager: NsdManager, serviceInfo: NsdServiceInfo, generation: Long, attempt: Int = 1
+    ) {
         runCatching {
             manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                    Log.w(TAG, "DACP resolve failed for ${info.serviceName}: $errorCode")
+                    Log.w(TAG, "DACP resolve failed for ${info.serviceName}: $errorCode attempt=$attempt")
+                    // NSD resolves one service at a time and reports the service only once.
+                    if (attempt >= MAX_RESOLVE_ATTEMPTS || generation != targetGeneration) return
+                    retryHandler.postDelayed({
+                        if (generation == targetGeneration && !canSendCommands()) {
+                            resolveService(manager, serviceInfo, generation, attempt + 1)
+                        }
+                    }, RESOLVE_RETRY_DELAY_MS * attempt)
                 }
 
                 override fun onServiceResolved(info: NsdServiceInfo) {
-                    val addr: InetAddress = info.host ?: return
+                    val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        info.hostAddresses
+                    } else listOfNotNull(info.host)
+                    val addr = preferredDacpAddress(addresses) ?: return
                     synchronized(this@DacpController) {
                         if (generation != targetGeneration) return
                         setResolvedEndpoint(addr.hostAddress, info.port)

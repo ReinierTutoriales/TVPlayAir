@@ -25,6 +25,7 @@ import com.tvplayair.receiver.network.AirPlayAdvertiseConfig
 import com.tvplayair.receiver.network.MdnsAdvertiser
 import com.tvplayair.receiver.network.ReceiverIdentityHelper
 import com.tvplayair.receiver.network.ReceiverIdentityStore
+import com.tvplayair.receiver.network.ReceiverVideoSettings
 import com.tvplayair.receiver.video.DirectPlaybackStart
 import com.tvplayair.receiver.video.NO_DIRECT_CHECKPOINT_MS
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
@@ -60,6 +61,10 @@ class SessionService : Service() {
     private var latestMirrorConfig: MirrorConfig? = null
     private var latestNowPlaying: RaopNowPlaying? = null
     private var activeAudioGeneration: Int? = null
+    // The audio session is still open, but a later video replaced it on the TV.
+    private var audioSuperseded = false
+    private val presentedAudioGeneration: Int?
+        get() = activeAudioGeneration.takeUnless { audioSuperseded }
     @Volatile
     private var projectionVisible = false
 
@@ -111,7 +116,7 @@ class SessionService : Service() {
                 val config = MirrorConfig(mimeType, width, height, generationId, codecConfig)
                 latestMirrorConfig = config
                 if (opensProjection) {
-                    directPlayback = null
+                    clearDirectPlayback()
                     if (!mirrorProjectionActive) requestProjection()
                     mirrorProjectionActive = true
                 }
@@ -126,7 +131,13 @@ class SessionService : Service() {
                 val isNewPlayback = directPlayback?.playbackId != playbackId
                 directPlayback = video
                 mirrorProjectionActive = false
-                if (isNewPlayback) requestProjection()
+                if (isNewPlayback) {
+                    presentedAudioGeneration?.let { generation ->
+                        runCatching { callback?.onAudioStreamStopped(generation) }
+                    }
+                    audioSuperseded = true
+                    requestProjection()
+                }
                 runCatching { callback?.showDirectVideo(video) }
             }
         }
@@ -136,7 +147,7 @@ class SessionService : Service() {
                 if (directPlayback?.playbackId != playbackId) return
                 when (command) {
                     "stop" -> {
-                        directPlayback = null
+                        clearDirectPlayback()
                         cancelProjectionRequest()
                     }
                     "pause", "play" -> directPlayback = directPlayback?.withPlaybackIntent(command)
@@ -182,7 +193,7 @@ class SessionService : Service() {
                 val gen = generationId.takeIf { it != 0 }
                     ?: activeAudioGeneration
                     ?: protocolEngine.currentGenerationId()
-                callback?.let { sendNowPlaying(it, metadata, gen) }
+                if (!audioSuperseded) callback?.let { sendNowPlaying(it, metadata, gen) }
             }
         }
 
@@ -195,8 +206,10 @@ class SessionService : Service() {
                 activeAudioGeneration?.let {
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$it event=stopped")
                 }
+                val presented = !audioSuperseded
                 activeAudioGeneration = null
-                runCatching { callback?.onAudioStreamStopped(stoppedGen) }
+                if (directPlayback == null) audioSuperseded = false
+                if (presented) runCatching { callback?.onAudioStreamStopped(stoppedGen) }
             }
         }
 
@@ -205,9 +218,23 @@ class SessionService : Service() {
                 if (activeAudioGeneration == generationId) return
                 activeAudioGeneration = generationId
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generationId event=active")
-                runCatching { callback?.onAudioStreamStarted(generationId) }
+                if (!audioSuperseded) runCatching { callback?.onAudioStreamStarted(generationId) }
             }
             // Audio-only sessions must never steal focus from the current TV app.
+        }
+
+        override fun onAudioTakeover() {
+            synchronized(callbackLock) {
+                if (!audioSuperseded) return
+                audioSuperseded = false
+                val generation = activeAudioGeneration ?: return
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generation event=takeover")
+                callback?.let { target ->
+                    runCatching { target.onAudioStreamStarted(generation) }
+                    sendNowPlaying(target, latestNowPlaying, generation)
+                    sendAudioControlsAvailability(target)
+                }
+            }
         }
     }
 
@@ -220,30 +247,32 @@ class SessionService : Service() {
                 return
             }
             synchronized(callbackLock) {
-                val videoCopy = ParcelFileDescriptor.dup(video.fileDescriptor)
-                try {
-                    val audioCopy = ParcelFileDescriptor.dup(audio.fileDescriptor)
+                val generation = protocolEngine.currentGenerationId()
+                val playbackId = directPlayback?.playbackId ?: 0L
+                if (callback?.asBinder() == cb.asBinder()) {
+                    cb.onSessionSnapshot(generation, playbackId)
+                } else {
                     try {
-                        cb.onSharedMemoryReady(
-                            videoCopy,
-                            16L * 1024 * 1024,
-                            audioCopy,
-                            512L * 1024,
-                            protocolEngine.currentGenerationId(),
-                            directPlayback?.playbackId ?: 0L
-                        )
-                    } finally {
-                        audioCopy.close()
+                        ParcelFileDescriptor.dup(video.fileDescriptor).use { videoCopy ->
+                            ParcelFileDescriptor.dup(audio.fileDescriptor).use { audioCopy ->
+                                cb.onSharedMemoryReady(
+                                    videoCopy, 16L * 1024 * 1024,
+                                    audioCopy, 512L * 1024, generation, playbackId
+                                )
+                            }
+                        }
+                    } catch (error: java.io.IOException) {
+                        Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to share receiver media buffers", error)
+                        runCatching { cb.onSessionUnavailable() }
+                        return
                     }
-                } finally {
-                    videoCopy.close()
+                    callback = cb
                 }
-                callback = cb
                 runCatching { cb.onReceiverAvailability(receiverAvailability.ordinal) }
-                activeAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
+                presentedAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
                 sendNowPlaying(
                     cb,
-                    latestNowPlaying,
+                    latestNowPlaying.takeUnless { audioSuperseded },
                     activeAudioGeneration ?: protocolEngine.currentGenerationId()
                 )
                 sendAudioControlsAvailability(cb)
@@ -318,7 +347,7 @@ class SessionService : Service() {
             synchronized(callbackLock) {
                 if (callback?.asBinder() != source.asBinder()) return
                 if (directPlayback?.playbackId == playbackId) {
-                    directPlayback = null
+                    clearDirectPlayback()
                     cancelProjectionRequest()
                 }
             }
@@ -366,9 +395,13 @@ class SessionService : Service() {
             .getBoolean("auto_open_visual", false)
         val identity = ReceiverIdentityStore(this).loadOrCreate()
         ed25519PrivateKey = identity.ed25519PrivateKey
+        val videoSettings = ReceiverVideoSettings.read(this)
         advertiseConfig = advertiseConfig.copy(
             serviceName = identity.serviceName,
             deviceId = identity.deviceId,
+            maxWidth = videoSettings.resolution.width,
+            maxHeight = videoSettings.resolution.height,
+            hevcEnabled = videoSettings.hevcEnabled,
             piUuid = identity.piUuid,
             publicKeyHex = identity.ed25519PublicKeyHex
         )
@@ -402,11 +435,23 @@ class SessionService : Service() {
         }
     }
 
+    /** Call with [callbackLock] held. */
+    private fun clearDirectPlayback() {
+        directPlayback = null
+        // Only audio that was already open must prove that it is wanted. New audio shows at once.
+        if (activeAudioGeneration == null) audioSuperseded = false
+    }
+
     private fun sendAudioControlsAvailability(target: ITvPlayCallback) {
         runCatching { target.onAudioControlsAvailable(dacpController.canSendCommands()) }
     }
 
     private fun sendNowPlaying(target: ITvPlayCallback, metadata: RaopNowPlaying?, generationId: Int) {
+        val artwork = metadata?.artwork?.takeIf { it.isNotEmpty() }?.let { bytes ->
+            runCatching { bytes.toArtworkMemory() }
+                .onFailure { Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to share the cover", it) }.getOrNull()
+        }
+        val progress = metadata?.progress
         runCatching {
             target.onNowPlaying(
                 generationId,
@@ -414,23 +459,29 @@ class SessionService : Service() {
                 metadata?.track?.title.orEmpty(),
                 metadata?.track?.artist.orEmpty(),
                 metadata?.track?.album.orEmpty(),
-                metadata?.artwork ?: ByteArray(0)
+                progress?.positionMs ?: 0L,
+                progress?.durationMs ?: 0L,
+                progress?.updatedAtMs ?: 0L,
+                progress?.running == true,
+                artwork
             )
         }
+        // The call already duplicated the descriptor.
+        artwork?.close()
     }
 
     private fun promoteToForeground(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             RECEIVER_CHANNEL_ID,
-            "TVPlayAir Background Receiver",
+            getString(R.string.receiver_channel),
             NotificationManager.IMPORTANCE_LOW
         )
         manager?.createNotificationChannel(channel)
 
         val notification = Notification.Builder(this, RECEIVER_CHANNEL_ID)
             .setContentTitle(advertiseConfig.serviceName)
-            .setContentText("AirPlay receiver active in background")
+            .setContentText(getString(R.string.receiver_airplay_ready))
             .setSmallIcon(R.drawable.ic_receiver_notification)
             .setContentIntent(
                 PendingIntent.getActivity(
@@ -543,6 +594,7 @@ class SessionService : Service() {
             latestMirrorConfig = null
             latestNowPlaying = null
             activeAudioGeneration = null
+            audioSuperseded = false
             directPlayback = null
             mirrorProjectionActive = false
             cancelProjectionRequest()

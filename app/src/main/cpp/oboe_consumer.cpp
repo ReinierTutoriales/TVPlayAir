@@ -262,6 +262,8 @@ void OboeConsumer::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result
     }
 
     pipeline_.reset();
+    // PCM queued while the route was down would otherwise stay as permanent extra latency.
+    ring_.discardPending();
     if (openAndStartLocked()) {
         __android_log_print(ANDROID_LOG_INFO, kLogTag, "Oboe stream recovered successfully");
     } else {
