@@ -5,7 +5,7 @@ compose-bom = "2026.12.00"
 activity-compose = "1.13.1"
 tv-material = "1.1.0"
 oboe = "1.11.2"
-media3 = "1.11.2"
+media3 = "1.12.0-rc02"
 bouncycastle = "1.87"
 junit = "4.13.2"
 
