@@ -1,12 +1,12 @@
 # TVPlayAir — Estado vivo de continuidad
 
-Última actualización: 2026-11-21. Rama de trabajo: `feat/direct-airplay-playback`.
+Última actualización: 2026-12-24. Rama de trabajo: `feat/direct-airplay-playback`.
 
 > Este documento es la **fuente operativa de verdad** para decidir el siguiente cambio. Separar siempre **observado en código**, **implementado**, **probado** y **pendiente**. Nunca convertir una hipótesis de rendimiento en una promesa.
 
 ## Norte de producto
 
-Recepción AirPlay en Android TV con presentación automática y minimalista: música con carátula y controles; vídeo directo inmersivo; duplicación de pantalla sin interferencias. Al cambiar de canción, app o modalidad, conservar la sesión de recepción y mostrar **solo** el medio actual, sin carátulas ni fotogramas antiguos. Buscar transiciones rápidas, pero medir antes de declarar latencia mínima. No implica implementar CarPlay ni controlar el ciclo de vida de las apps iOS.
+Recepción AirPlay en Android TV con presentación automática y minimalista: música con carátula y controles; vídeo directo inmersivo; sin duplicación de pantalla, desactivada desde el 2026-12-24. Al cambiar de canción, app o modalidad, conservar la sesión de recepción y mostrar **solo** el medio actual, sin carátulas ni fotogramas antiguos. Buscar transiciones rápidas, pero medir antes de declarar latencia mínima. No implica implementar CarPlay ni controlar el ciclo de vida de las apps iOS.
 
 ## Decisiones que mantenemos
 
@@ -186,3 +186,29 @@ En `d84a8b6`, después de un `/stop`, el iPhone confirmó un evento inverso con 
 El mismo registro muestra `/stop` seguido de un `/play` a los 598 y 712 ms. TVPlayAir reabría Oboe en ese intervalo y lo cerraba antes de preparar el siguiente vídeo. Para un `/stop` del emisor que retorna a reposo, el receptor aplaza hasta 850 ms la reapertura del audio previo. Un vídeo nuevo cancela la reapertura y un inicio RAOP notificado la adelanta. La duplicación y el fin natural del vídeo mantienen su transición habitual.
 
 La parada del emisor se respeta. En el tramo final de la captura no se observa una orden posterior de reproducción, y los avisos del HAL no demuestran un fallo del canal de control.
+
+## Auditoría 2026-12-24: solo vídeo directo y música
+
+Decisión de producto: dejar de ofrecer la duplicación de pantalla sin borrar su código. Se retiran los bits 7 (Screen), 8 (ScreenRotate) y 42 (códecs de espejo) de mDNS, `/info` y `/server-info`. El puerto 7100 no se abre y un `SETUP` de tipo 110 se rechaza.
+
+Todo lo siguiente está **implementado**. La validación en el TV está **pendiente**: puertas 10 a 14 de [HARDWARE_VALIDATION_v1.0.md](HARDWARE_VALIDATION_v1.0.md).
+
+| Fallo encontrado en el código | Corrección | Prueba automática |
+|---|---|---|
+| `/play` ignoraba `Start-Position-Seconds` y el vídeo empezaba en 0 | Se lee como segundos absolutos | JVM |
+| `playlistRemove` podía iniciar el elemento retirado | Se confirma sin reproducir | JVM (detección) |
+| El volumen del iPhone solo se registraba | Se aplica al PCM y se restablece con cada emisor | JVM (ganancia) |
+| Una excepción del decodificador AAC cerraba `:session` o dejaba silencio permanente | Se captura y se sustituye el decodificador, con reintentos limitados | No |
+| Una petición mal formada podía cerrar `:session` | Se registra y se cierra solo esa conexión | No |
+| El control se cerraba tras 30 s sin peticiones aunque siguiera la música o el vídeo | Se conserva mientras el medio de ese emisor sigue activo | JVM (parcial) |
+| `ANNOUNCE` con Apple Lossless se trataba como PCM y no se leía su clave | Se leen códec, tramas, clave FairPlay e IV; se rechazan claves RSA | JVM (SDP) |
+| mDNS no anunciaba ALAC (`cn=1`) | `cn=0,1,2,3` | JVM |
+| El servicio de audio podía detenerse antes de `startForeground()` | Se promociona siempre primero | No |
+| Al silenciar por foco de audio, el PCM antiguo quedaba en cola | Se descarta mientras está en silencio | Nativa |
+| Si fallaba la reapertura de Oboe tras un cambio de ruta, no había otro intento | Comprobación cada 2 s mientras hay audio activo | No |
+| Cualquier error de Media3 terminaba el vídeo | Recuperación limitada de red, directo atrasado y HLS sin extensión | JVM (decisión) |
+| Un fallo al resolver DACP dejaba sin controles | Hasta 4 intentos y preferencia por IPv4 | JVM (dirección) |
+
+Referencias: [UxPlay](https://github.com/FDH2/UxPlay) para claves y bits de AirPlay, que Apple no documenta públicamente · [errores de Media3](https://developer.android.com/media/media3/exoplayer/troubleshooting) · [ventana de directo](https://developer.android.com/media/media3/exoplayer/live-streaming) · [servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/launch) · [estados de MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
+
+No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el bit Screen. Si desaparece, revertir solo ese cambio.

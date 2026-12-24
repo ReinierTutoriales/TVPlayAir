@@ -11,6 +11,8 @@ CI validates native SPSC ring integrity, audio PCM pipeline behavior, JVM unit t
 
 ## Mandatory Hardware Gates
 
+Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3, and the mirroring part of gates 7 and 9, apply only if it is enabled again.
+
 | Check | Expected Behavior | Status | Measured Notes |
 |---|---|---|---|
 | **1. Direct Web Video (4K HDR)** | `POST /play` launches Media3 ExoPlayer on native `SurfaceView`; TV switches to HDR10/HLG/Dolby Vision without OpenGL conversion | `PENDING` | |
@@ -22,3 +24,8 @@ CI validates native SPSC ring integrity, audio PCM pipeline behavior, JVM unit t
 | **7. D-pad controls** | The TV remote opens and dismisses TVPlayAir controls during mirroring and moves focus reliably in settings | `PENDING` | |
 | **8. `:session` Crash Recovery** | `adb shell am crash com.tvplayair.receiver:session` triggers `DeathRecipient`, stops engines before `munmap()`, reconnects with exponential backoff (`250–2000 ms`) | `PENDING` | |
 | **9. 30-Minute Soak Test** | Continuous playback/mirroring for 30 min with bounded memory, no thermal/VPU hang, zero uncaught crashes | `PENDING` | |
+| **10. Receiver without mirroring** | iOS lists TVPlayAir for video (Safari, YouTube) and for music, and does not offer it in Screen Mirroring | `PENDING` | |
+| **11. Sender volume** | iPhone volume buttons change RAOP music level smoothly; the lowest step is silent | `PENDING` | |
+| **12. Long idle sender** | Locking the iPhone for over 30 s during music or direct video keeps playback and controls alive | `PENDING` | |
+| **13. Resume position** | Sending a video already in progress starts at the iPhone position | `PENDING` | |
+| **14. Leave and return during music** | Pressing Home and reopening TVPlayAir quickly keeps music playing without a crash | `PENDING` | |
