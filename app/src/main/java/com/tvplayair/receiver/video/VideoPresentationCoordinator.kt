@@ -56,11 +56,16 @@ interface DirectVideoEngine {
     fun currentTelemetry(): DirectPlaybackTelemetry
 }
 
-internal fun timelineSeekStep(telemetry: DirectPlaybackTelemetry, direction: Int): Double? {
+internal fun timelineSeekStep(
+    telemetry: DirectPlaybackTelemetry, direction: Int, pendingSec: Double? = null
+): Double? = seekTarget(telemetry, pendingSec, direction * telemetry.durationSec / 100.0)
+
+/** Next seek target. Presses add up from [pendingSec] until the player applies them. */
+internal fun seekTarget(telemetry: DirectPlaybackTelemetry, pendingSec: Double?, deltaSec: Double): Double? {
+    val from = pendingSec ?: telemetry.positionSec
     val duration = telemetry.durationSec
-    val position = telemetry.positionSec
-    if (!telemetry.canSeek || !duration.isFinite() || duration <= 0.0 || !position.isFinite()) return null
-    return (position + direction * duration / 100.0).coerceIn(0.0, duration)
+    if (!telemetry.canSeek || !duration.isFinite() || duration <= 0.0 || !from.isFinite()) return null
+    return (from + deltaSec).coerceIn(0.0, duration)
 }
 
 internal fun validDirectSeekPosition(positionSec: Double): Boolean =

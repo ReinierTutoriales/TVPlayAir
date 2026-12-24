@@ -29,6 +29,7 @@ data class TvOverlayState(
     val directAudio: DirectPlaybackTelemetry? = null,
     val mirrorControlsVisible: Boolean = false,
     val videoControls: DirectPlaybackTelemetry? = null,
+    private val directBuffering: Boolean = false,
     private val awaitingAudioPresentation: Boolean = false,
     private val pendingNowPlaying: RaopNowPlaying? = null
 ) {
@@ -65,6 +66,11 @@ data class TvOverlayState(
     val showingDirectAudio: Boolean
         get() = !visible && presentationState == PresentationState.DIRECT_ACTIVE && directAudio != null
 
+    /** The screen is black or frozen while the video starts or refills its buffer. */
+    val showingVideoLoading: Boolean
+        get() = presentationState == PresentationState.SWITCHING_TO_DIRECT ||
+            (presentationState == PresentationState.DIRECT_ACTIVE && directBuffering && directAudio == null)
+
     val showingMirrorControls: Boolean
         get() = !visible && presentationState == PresentationState.MIRROR_ACTIVE && mirrorControlsVisible
 
@@ -78,6 +84,7 @@ data class TvOverlayState(
     fun withDirectTelemetry(telemetry: DirectPlaybackTelemetry): TvOverlayState =
         if (presentationState != PresentationState.DIRECT_ACTIVE) this else copy(
             directAudio = telemetry.takeIf { it.audioOnly },
+            directBuffering = telemetry.isBuffering,
             videoControls = telemetry.takeIf { !it.audioOnly && videoControls != null }
         )
 
@@ -96,6 +103,7 @@ data class TvOverlayState(
             presentationState = state,
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
             directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE },
+            directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,
             mirrorControlsVisible = mirrorControlsVisible && state == PresentationState.MIRROR_ACTIVE,
             videoControls = videoControls.takeIf { state == PresentationState.DIRECT_ACTIVE },
             awaitingAudioPresentation = awaitingAudioPresentation && !showAudio,

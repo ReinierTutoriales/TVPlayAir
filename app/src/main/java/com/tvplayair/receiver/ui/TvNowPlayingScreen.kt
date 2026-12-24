@@ -1,6 +1,6 @@
 package com.tvplayair.receiver.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,22 +25,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
-import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.tvplayair.receiver.R
@@ -156,13 +156,12 @@ internal fun AlbumCover(image: ImageBitmap?, modifier: Modifier) {
                 contentScale = ContentScale.Crop
             )
         } else {
-            Canvas(Modifier.size(44.dp)) {
-                val note = Color(0xFFA6A9B3)
-                val unit = size.width / 12f
-                drawLine(note, Offset(7f * unit, 2f * unit), Offset(7f * unit, 9f * unit), unit)
-                drawLine(note, Offset(7f * unit, 2f * unit), Offset(10f * unit, 3.5f * unit), unit)
-                drawOval(note, Offset(3f * unit, 8f * unit), Size(4.5f * unit, 3f * unit))
-            }
+            Icon(
+                painterResource(R.drawable.ic_tv_audio),
+                contentDescription = null,
+                modifier = Modifier.size(72.dp),
+                tint = Color(0xFFA6A9B3)
+            )
         }
     }
 }
@@ -179,47 +178,23 @@ internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Compos
 
 @Composable
 internal fun TvMediaControl(
+    @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    enabled: Boolean = true,
-    content: @Composable () -> Unit
+    primary: Boolean = false
 ) {
     IconButton(
         onClick = onClick,
-        enabled = enabled,
         modifier = modifier.size(if (primary) 64.dp else 52.dp)
             .semantics { contentDescription = label },
-        shape = IconButtonDefaults.shape(shape = CircleShape),
-        // TV focus must remain visible without requiring a decorative focus ring.
-        scale = IconButtonDefaults.scale(focusedScale = 1.08f),
         colors = IconButtonDefaults.colors(
-            containerColor = if (primary) Color(0xFF303743) else Color.Transparent,
+            containerColor = if (primary) Color.White.copy(alpha = 0.2f) else Color.Transparent,
             contentColor = Color.White,
             focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-            pressedContainerColor = Color(0xFFB5CAEA),
-            pressedContentColor = Color.Black
+            focusedContentColor = Color.Black
         )
-    ) { content() }
-}
-
-internal enum class MediaGlyph { Previous, PlayPause, Next, Play, Pause }
-
-@Composable
-internal fun MediaControlGlyph(glyph: MediaGlyph) {
-    val resource = when (glyph) {
-        MediaGlyph.Previous -> R.drawable.ic_tv_previous
-        MediaGlyph.PlayPause -> R.drawable.ic_tv_play_pause
-        MediaGlyph.Next -> R.drawable.ic_tv_next
-        MediaGlyph.Play -> R.drawable.ic_tv_play
-        MediaGlyph.Pause -> R.drawable.ic_tv_pause
+    ) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 36.dp else 28.dp))
     }
-    Image(
-        painter = androidx.compose.ui.res.painterResource(resource),
-        contentDescription = null,
-        modifier = Modifier.size(24.dp),
-        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(LocalContentColor.current)
-    )
 }

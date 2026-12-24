@@ -102,6 +102,8 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     }
     private var firstFrameLogged = false
     private val recovery = DirectPlaybackRecovery()
+    var endedWithError = false
+        private set
 
     private fun playbackIdFor(eventTime: AnalyticsListener.EventTime): Long? {
         val id = playbackId ?: return null
@@ -246,6 +248,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
 
         override fun onPlayerError(error: PlaybackException) {
             if (recoverFrom(error)) return
+            endedWithError = true
             pendingStartFraction = null
             pendingSeekPositionMs = null
             Log.e(TAG, "ExoPlayer error (${error.errorCodeName})")
@@ -434,6 +437,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         livePosition.reset()
         firstFrameLogged = false
         recovery.reset()
+        endedWithError = false
         diagnostics.start(video.playbackId)
         exo.setVideoSurfaceView(surface)
         // A pending seek belongs to the previous media item, never the new playback ID.

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
 import com.tvplayair.receiver.MainActivity
+import com.tvplayair.receiver.R
 import com.tvplayair.receiver.session.SessionConnection
 import com.tvplayair.receiver.session.SessionEventListener
 
@@ -85,16 +86,16 @@ class AudioContinuityService : Service() {
         val channelId = "tvplayair_audio_continuity"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(channelId, "AirPlay audio", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(channelId, getString(R.string.audio_airplay), NotificationManager.IMPORTANCE_LOW)
         )
         val launch = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = Notification.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_receiver_notification)
             .setContentTitle("TVPlayAir")
-            .setContentText("AirPlay audio")
+            .setContentText(getString(R.string.audio_airplay))
             .setContentIntent(launch)
             .setOngoing(true)
             .build()

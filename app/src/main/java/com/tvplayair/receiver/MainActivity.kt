@@ -35,6 +35,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.darkColorScheme
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.audio.AudioContinuityService
 import com.tvplayair.receiver.audio.OboeAudioConsumer
@@ -163,7 +164,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
         val overlayComposeView = ComposeView(this).apply {
             setContent {
-                MaterialTheme {
+                MaterialTheme(colorScheme = darkColorScheme()) {
                     val audioGeneration = overlayState.audioGeneration
                     TvOverlayMenu(
                         state = overlayState,
@@ -178,8 +179,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         onAudioCommand = { command -> sendAudioCommand(command, audioGeneration) },
                         onVideoToggle = { toggleVideoFromControls(directPlaybackId) },
                         onSeekTo = ::seekVideoTo,
-                        onPlaybackInteraction = ::refreshPlaybackControlsTimeout,
-                        onDismiss = { setOverlayVisible(false) }
+                        onPlaybackInteraction = ::refreshPlaybackControlsTimeout
                     )
                 }
             }
@@ -254,6 +254,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             }
 
             override fun onPlaybackFinished(playbackId: Long) {
+                if (directPlaybackId == playbackId && webVideoPlayer.endedWithError) showPlaybackFailure()
                 if (presentationCoordinator.finishDirectPlayback(playbackId)) {
                     finishDirectSession(playbackId)
                 }
@@ -823,11 +824,16 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 Log.w(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=startup_timeout")
                 val elapsedMs = SystemClock.elapsedRealtime() - directRequestedAtMs
                 Log.w("TVPlayAir", "direct_startup outcome=timeout playbackId=$id elapsedMs=$elapsedMs")
+                showPlaybackFailure()
                 finishDirectSession(id)
             }
         }
         directStartupTimeout = timeout
         mainHandler.postDelayed(timeout, DIRECT_STARTUP_TIMEOUT_MS)
+    }
+
+    private fun showPlaybackFailure() {
+        if (screenStarted) Toast.makeText(this, R.string.video_unavailable, Toast.LENGTH_LONG).show()
     }
 
     private fun canReportDirectPlayback(): Boolean =

@@ -14,6 +14,9 @@ class VideoPresentationCoordinatorTest {
         assertEquals(600.0, timelineSeekStep(video, 1))
         assertEquals(592.0, timelineSeekStep(video, -1))
         assertEquals(0.0, timelineSeekStep(video.copy(positionSec = 2.0), -1))
+        // Held keys add up while the player still reports the old position.
+        assertEquals(600.0, timelineSeekStep(video, 1, pendingSec = 599.0))
+        assertEquals(20.0, seekTarget(video, pendingSec = 10.0, deltaSec = 10.0))
         assertNull(timelineSeekStep(video.copy(canSeek = false), 1))
         assertNull(timelineSeekStep(video.copy(durationSec = Double.NaN), 1))
     }

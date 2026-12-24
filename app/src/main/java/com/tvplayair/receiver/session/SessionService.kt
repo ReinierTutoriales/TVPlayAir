@@ -430,14 +430,14 @@ class SessionService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             RECEIVER_CHANNEL_ID,
-            "TVPlayAir Background Receiver",
+            getString(R.string.receiver_channel),
             NotificationManager.IMPORTANCE_LOW
         )
         manager?.createNotificationChannel(channel)
 
         val notification = Notification.Builder(this, RECEIVER_CHANNEL_ID)
             .setContentTitle(advertiseConfig.serviceName)
-            .setContentText("AirPlay receiver active in background")
+            .setContentText(getString(R.string.receiver_airplay_ready))
             .setSmallIcon(R.drawable.ic_receiver_notification)
             .setContentIntent(
                 PendingIntent.getActivity(
