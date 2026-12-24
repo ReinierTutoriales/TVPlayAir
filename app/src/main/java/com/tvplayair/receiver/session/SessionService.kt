@@ -61,6 +61,10 @@ class SessionService : Service() {
     private var latestMirrorConfig: MirrorConfig? = null
     private var latestNowPlaying: RaopNowPlaying? = null
     private var activeAudioGeneration: Int? = null
+    // The audio session is still open, but a later video replaced it on the TV.
+    private var audioSuperseded = false
+    private val presentedAudioGeneration: Int?
+        get() = activeAudioGeneration.takeUnless { audioSuperseded }
     @Volatile
     private var projectionVisible = false
 
@@ -127,7 +131,13 @@ class SessionService : Service() {
                 val isNewPlayback = directPlayback?.playbackId != playbackId
                 directPlayback = video
                 mirrorProjectionActive = false
-                if (isNewPlayback) requestProjection()
+                if (isNewPlayback) {
+                    presentedAudioGeneration?.let { generation ->
+                        runCatching { callback?.onAudioStreamStopped(generation) }
+                    }
+                    audioSuperseded = true
+                    requestProjection()
+                }
                 runCatching { callback?.showDirectVideo(video) }
             }
         }
@@ -183,7 +193,7 @@ class SessionService : Service() {
                 val gen = generationId.takeIf { it != 0 }
                     ?: activeAudioGeneration
                     ?: protocolEngine.currentGenerationId()
-                callback?.let { sendNowPlaying(it, metadata, gen) }
+                if (!audioSuperseded) callback?.let { sendNowPlaying(it, metadata, gen) }
             }
         }
 
@@ -196,8 +206,10 @@ class SessionService : Service() {
                 activeAudioGeneration?.let {
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$it event=stopped")
                 }
+                val presented = !audioSuperseded
                 activeAudioGeneration = null
-                runCatching { callback?.onAudioStreamStopped(stoppedGen) }
+                if (directPlayback == null) audioSuperseded = false
+                if (presented) runCatching { callback?.onAudioStreamStopped(stoppedGen) }
             }
         }
 
@@ -206,9 +218,23 @@ class SessionService : Service() {
                 if (activeAudioGeneration == generationId) return
                 activeAudioGeneration = generationId
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generationId event=active")
-                runCatching { callback?.onAudioStreamStarted(generationId) }
+                if (!audioSuperseded) runCatching { callback?.onAudioStreamStarted(generationId) }
             }
             // Audio-only sessions must never steal focus from the current TV app.
+        }
+
+        override fun onAudioTakeover() {
+            synchronized(callbackLock) {
+                if (!audioSuperseded) return
+                audioSuperseded = false
+                val generation = activeAudioGeneration ?: return
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generation event=takeover")
+                callback?.let { target ->
+                    runCatching { target.onAudioStreamStarted(generation) }
+                    sendNowPlaying(target, latestNowPlaying, generation)
+                    sendAudioControlsAvailability(target)
+                }
+            }
         }
     }
 
@@ -243,10 +269,10 @@ class SessionService : Service() {
                     callback = cb
                 }
                 runCatching { cb.onReceiverAvailability(receiverAvailability.ordinal) }
-                activeAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
+                presentedAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
                 sendNowPlaying(
                     cb,
-                    latestNowPlaying,
+                    latestNowPlaying.takeUnless { audioSuperseded },
                     activeAudioGeneration ?: protocolEngine.currentGenerationId()
                 )
                 sendAudioControlsAvailability(cb)
@@ -550,6 +576,7 @@ class SessionService : Service() {
             latestMirrorConfig = null
             latestNowPlaying = null
             activeAudioGeneration = null
+            audioSuperseded = false
             directPlayback = null
             mirrorProjectionActive = false
             cancelProjectionRequest()

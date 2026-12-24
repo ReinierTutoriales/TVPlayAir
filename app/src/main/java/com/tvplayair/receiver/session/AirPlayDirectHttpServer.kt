@@ -19,6 +19,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -107,13 +108,44 @@ class AirPlayDirectHttpServer(
             }
         }
     )
+    private val audioTakeover = AudioTakeover { System.nanoTime() / 1_000_000L }
+    private val takeoverExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "TVPlayAir-Takeover").apply { isDaemon = true }
+    }
+
+    private fun presentAudio(replacedVideo: Long?) = synchronized(playbackEvents) {
+        val playing = playbackEvents.playingId()
+        // A video that started after this audio was heard keeps the TV.
+        if (playing != null && playing != replacedVideo) return@synchronized
+        if (playing != null) {
+            playbackEvents.yieldToAudio(playing) { id ->
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=handoff next=raop")
+                fcupRequests.reset()
+                latestTelemetry.set(idleTelemetry)
+                listener.onDirectVideoCommand("stop", 0.0, id)
+            }
+        }
+        listener.onAudioTakeover()
+    }
+
     private val raopRtspServer = RaopRtspServer(
         listener = listener,
         configProvider = { activeConfig },
         mirrorReceiver = mirrorReceiver,
         connectionCrypto = ::newConnectionCrypto,
         sharedGenerationId = generationId,
-        httpConnectionHandler = ::handleHttpConnection
+        httpConnectionHandler = ::handleHttpConnection,
+        onPcm = { peak, durationMs ->
+            if (audioTakeover.onPcm(peak, durationMs)) {
+                val replacedVideo = playbackEvents.playingId()
+                // Leave the UDP thread, which holds the decoder lock.
+                try {
+                    takeoverExecutor.execute { presentAudio(replacedVideo) }
+                } catch (_: RejectedExecutionException) {
+                    Log.i(TAG, "Audio takeover ignored while the receiver stops")
+                }
+            }
+        }
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
@@ -161,6 +193,7 @@ class AirPlayDirectHttpServer(
         }
         acceptThread = null
         clientExecutor.shutdownNow()
+        takeoverExecutor.shutdownNow()
     }
 
     override fun updatePlaybackTelemetry(playbackId: Long, telemetry: DirectPlaybackTelemetry) {
@@ -171,6 +204,7 @@ class AirPlayDirectHttpServer(
         playbackEvents.finish(playbackId) {
             fcupRequests.reset()
             latestTelemetry.set(idleTelemetry)
+            audioTakeover.onVideoEnded()
         }
     }
 
@@ -397,6 +431,7 @@ class AirPlayDirectHttpServer(
             activeMirrorGeneration?.let(listener::onMirrorStreamEnded)
             activeMirrorGeneration = null
         }) { playbackId ->
+            audioTakeover.onVideoStarted()
             fcupRequests.reset(playbackId)
             latestTelemetry.set(idleTelemetry.copy(isBuffering = true))
             val playableUrl = if (parsed.url.startsWith("http://", ignoreCase = true) ||
@@ -778,6 +813,7 @@ class AirPlayDirectHttpServer(
                 }
                 playbackEvents.control(sessionKey, stop = true) { id ->
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=sender_stop")
+                    audioTakeover.onVideoEnded()
                     fcupRequests.reset()
                     latestTelemetry.set(idleTelemetry)
                     listener.onDirectVideoCommand("stop", 0.0, id)

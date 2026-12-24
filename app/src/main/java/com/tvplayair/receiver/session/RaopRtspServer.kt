@@ -34,7 +34,8 @@ internal class RaopRtspServer(
     private val mirrorReceiver: AirPlayMirrorStreamReceiver? = null,
     private val connectionCrypto: () -> AirPlayConnectionCrypto,
     private val sharedGenerationId: AtomicInteger = AtomicInteger(1),
-    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null
+    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
+    onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
         private const val TAG = "RaopRtspServer"
@@ -83,7 +84,7 @@ internal class RaopRtspServer(
     ) { runnable ->
         Thread(runnable, "TVPlayAir-RtspClient").apply { isDaemon = true }
     }
-    private val audioReceiver = RaopAudioRtpReceiver()
+    private val audioReceiver = RaopAudioRtpReceiver(onPcm = onPcm)
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->
         activeSockets.any { !it.isClosed && it.inetAddress == peer }

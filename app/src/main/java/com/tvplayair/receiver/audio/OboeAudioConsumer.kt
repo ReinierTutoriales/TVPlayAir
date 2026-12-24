@@ -105,6 +105,8 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
 
     fun start(generationId: Int = currentGenerationId): Boolean {
         currentGenerationId = generationId
+        // PCM that arrived while nothing played it would only add delay.
+        if (!active) interruptedGeneration = generationId
         active = true
         mainHandler.removeCallbacks(outputCheck)
         mainHandler.postDelayed(outputCheck, OUTPUT_CHECK_INTERVAL_MS)

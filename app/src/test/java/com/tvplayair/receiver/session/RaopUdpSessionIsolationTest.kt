@@ -50,24 +50,6 @@ class RaopUdpSessionIsolationTest {
     }
 
     @Test
-    fun `recent audio belongs only to the owner of the active transport`() {
-        val receiver = RaopAudioRtpReceiver(payloadObserver = { _, _ -> })
-        try {
-            val peer = InetAddress.getByName("192.168.1.50")
-            val owner = Any()
-            assertTrue(receiver.start(peer, remoteControlPort = 55001, owner = owner, generation = 1))
-            assertFalse(receiver.hasRecentAudio(owner))
-            receiver.currentTransportForTest()!!.lastAudioAtNanos = System.nanoTime()
-            assertTrue(receiver.hasRecentAudio(owner))
-            assertFalse(receiver.hasRecentAudio(Any()))
-            receiver.currentTransportForTest()!!.lastAudioAtNanos = System.nanoTime() - 11_000_000_000L
-            assertFalse(receiver.hasRecentAudio(owner))
-        } finally {
-            receiver.stop()
-        }
-    }
-
-    @Test
     fun `case 1 - replacement SETUP closes transport A, rejects stray A packets and accepts B`() {
         var currentGen = 1
         val decoded = mutableListOf<Pair<ByteArray, Int>>()

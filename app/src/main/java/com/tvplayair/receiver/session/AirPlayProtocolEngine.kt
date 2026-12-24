@@ -26,6 +26,9 @@ interface AirPlayProtocolListener {
     fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int = 0) = Unit
     fun onAudioStreamStarted(generationId: Int) = Unit
     fun onAudioStreamStopped(generationId: Int = 0) = Unit
+
+    /** The sender switched from video to audio on a session that may have been open all along. */
+    fun onAudioTakeover() = Unit
 }
 
 /**

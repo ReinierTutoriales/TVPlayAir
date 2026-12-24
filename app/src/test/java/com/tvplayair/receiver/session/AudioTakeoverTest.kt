@@ -1,0 +1,62 @@
+package com.tvplayair.receiver.session
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AudioTakeoverTest {
+    private var now = 10_000L
+    private val takeover = AudioTakeover { now }
+
+    /** Plays [ms] of 10 ms packets and returns the moment of the takeover, if any. */
+    private fun play(ms: Int, peak: Int = 5_000): Int? {
+        for (elapsed in 10..ms step 10) {
+            now += 10
+            if (takeover.onPcm(peak, 10.0)) return elapsed
+        }
+        return null
+    }
+
+    @Test
+    fun audioWithoutAnEarlierVideoNeedsNoTakeover() {
+        assertEquals(null, play(5_000))
+    }
+
+    @Test
+    fun musicStartedOverAVideoReplacesItOnce() {
+        takeover.onVideoStarted()
+        now += 60_000
+        assertEquals(1_500, play(5_000))
+        assertEquals(null, play(5_000))
+    }
+
+    @Test
+    fun audioBufferedBeforeTheVideoDoesNotReplaceIt() {
+        takeover.onVideoStarted()
+        assertEquals(null, play(2_900))
+    }
+
+    @Test
+    fun silenceAndIsolatedSoundsDoNotReplaceTheVideo() {
+        takeover.onVideoStarted()
+        now += 60_000
+        assertEquals(null, play(10_000, peak = 10))
+        repeat(5) {
+            assertEquals(null, play(700))
+            now += 5_000
+        }
+    }
+
+    @Test
+    fun musicReturnsAfterTheVideoOnlyWhenItSounds() {
+        takeover.onVideoStarted()
+        now += 60_000
+        takeover.onVideoEnded()
+        assertFalse(takeover.onPcm(0, 10.0))
+        assertEquals(800, play(5_000))
+        takeover.onVideoStarted()
+        now += 60_000
+        assertTrue(play(5_000) != null)
+    }
+}

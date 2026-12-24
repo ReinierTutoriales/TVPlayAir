@@ -120,7 +120,9 @@ internal class PcmResampler {
  * MediaCodec, or L16 PCM) inside :session and writes normalized 16-bit / 48 kHz stereo PCM
  * into gProducerAudio.
  */
-class RaopAudioDecoder {
+class RaopAudioDecoder(
+    private val onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
+) {
     companion object {
         private const val TAG = "RaopAudioDecoder"
         private const val MAX_PCM_FRAMES = 4096
@@ -452,6 +454,10 @@ class RaopAudioDecoder {
             driftPpm = driftPpm
         )
         if (outFrames <= 0) return
+        onPcm(
+            pcmPeak(resampledSamples, outFrames * PcmResampler.CHANNELS),
+            outFrames * 1_000.0 / PcmResampler.TARGET_SAMPLE_RATE
+        )
         applyPcmVolume(resampledSamples, outFrames * PcmResampler.CHANNELS, volume)
         val byteCount = outFrames * 4
         directOut.clear()
@@ -471,6 +477,15 @@ class RaopAudioDecoder {
         resamplerGeneration = null
         discardAacDecoder()
     }
+}
+
+internal fun pcmPeak(samples: ShortArray, count: Int): Int {
+    var peak = 0
+    for (index in 0 until count) {
+        val value = samples[index].toInt()
+        peak = maxOf(peak, if (value < 0) -value else value)
+    }
+    return peak
 }
 
 internal fun applyPcmVolume(samples: ShortArray, count: Int, gain: Float) {
