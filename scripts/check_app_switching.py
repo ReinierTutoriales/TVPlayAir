@@ -154,8 +154,8 @@ class Tv:
             # Small delays of this thread must not cut the sound into pieces.
             position = int((at - self.started) * rate) - len(piece)
             if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
-                # A TV without sound writes zeros first. Without them, the emulator itself fell behind.
-                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 100):cursor].any():
+                # A TV without sound writes zeros for a while first. Without them, the emulator itself fell behind.
+                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 20):cursor].any():
                     stalls.append((cursor / rate, position / rate))
                 cursor = max(0, position)
             piece = piece[:len(track) - cursor]
