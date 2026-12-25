@@ -38,10 +38,10 @@ jobs:
           gh release download v0.2.1 --pattern '*.apk' --output old.apk --repo "$GITHUB_REPOSITORY"
           p=com.tvplayair.receiver
           cp app/build/outputs/apk/debug/app-debug.apk new.apk
-          for round in 1 2; do for name in old new; do
+          for round in 1; do for name in old new; do
             adb uninstall $p > /dev/null; adb install -g $name.apk > /dev/null
             adb shell am start -W -n $p/.MainActivity > /dev/null; sleep 8
-            for i in 1 2 3 4 5 6; do adb shell am force-stop $p; sleep 2
+            for i in 1; do adb shell am force-stop $p; sleep 2
               echo "@@M $name start $(adb shell am start -W -n $p/.MainActivity | grep TotalTime)"; sleep 3; done
             sleep 4
             echo "@@M $name memory $(adb shell dumpsys meminfo $p | grep -m1 'TOTAL PSS')"

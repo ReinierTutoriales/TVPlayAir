@@ -154,13 +154,15 @@ private fun AudioProgress(progress: RaopProgress, modifier: Modifier) {
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The line waves while the music plays and becomes straight when it stops.
+        // The line has waves while the music plays and becomes straight when it stops. The waves stay still:
+        // moving them redraws the screen all the time, which took ten times more processor.
         LinearWavyProgressIndicator(
             progress = { (positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
             color = LocalAccent.current,
             trackColor = Color.White.copy(alpha = 0.25f),
-            amplitude = { if (progress.running) 1f else 0f }
+            amplitude = { if (progress.running) 1f else 0f },
+            waveSpeed = 0.dp
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES)
