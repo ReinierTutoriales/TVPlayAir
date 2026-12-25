@@ -7,7 +7,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DirectPlaybackRecoveryTest {
-    private val recovery = DirectPlaybackRecovery()
+    private var now = 0L
+    private val recovery = DirectPlaybackRecovery { now }
 
     @Test
     fun liveWindowErrorReturnsToTheLiveEdge() {
@@ -15,13 +16,36 @@ class DirectPlaybackRecoveryTest {
     }
 
     @Test
-    fun networkRecoveryIsBoundedUntilPlaybackResumes() {
+    fun networkRecoveryIsBoundedBeforeTheVideoStarts() {
         val code = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
         repeat(3) { assertEquals(Action.PREPARE, recovery.next(code)) }
         assertEquals(Action.GIVE_UP, recovery.next(code))
+    }
 
+    @Test
+    fun playingVideoWaitsForItsNetworkOrServerForOneMinute() {
+        for ((code, status) in listOf(
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED to null,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS to 503
+        )) {
+            recovery.onPlaying()
+            val start = now
+            repeat(19) {
+                now = start + it * 3_000L
+                assertEquals(Action.PREPARE, recovery.next(code, httpStatus = status))
+            }
+            now = start + 60_000L
+            assertEquals(Action.GIVE_UP, recovery.next(code, httpStatus = status))
+        }
+    }
+
+    @Test
+    fun missingOrForbiddenMediaIsNotAnOutage() {
         recovery.onPlaying()
-        assertEquals(Action.PREPARE, recovery.next(code))
+        for (status in listOf(403, 404, 410)) {
+            assertEquals(Action.GIVE_UP,
+                recovery.next(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, httpStatus = status))
+        }
     }
 
     @Test

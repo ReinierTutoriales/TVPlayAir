@@ -106,7 +106,13 @@ internal class RaopRtpJitterBuffer(
     private val maxGapMs: Long = 100L,
     private val requestRetryMs: Long = 40L
 ) {
-    data class Packet(val payload: ByteArray, val rtpTimestamp: Long, val arrivalMs: Long = 0L)
+    data class Packet(
+        val payload: ByteArray,
+        val rtpTimestamp: Long,
+        val arrivalMs: Long = 0L,
+        /** Packets in front of this one that never arrived. */
+        val lostBefore: Int = 0
+    )
 
     data class PushResult(
         val readyPayloads: List<Packet>,
@@ -287,10 +293,13 @@ internal class RaopRtpJitterBuffer(
 
     private fun skipGap(out: MutableList<Packet>) {
         val firstHeld = buffered.keys.minByOrNull { (it - nextExpectedSeq) and 0xFFFF } ?: return
+        var lost = 0
         while (nextExpectedSeq != firstHeld) {
             requestedMissingSeqs.remove(nextExpectedSeq)
             nextExpectedSeq = (nextExpectedSeq + 1) and 0xFFFF
+            lost++
         }
+        buffered.computeIfPresent(firstHeld) { _, packet -> packet.copy(lostBefore = lost) }
         drainContiguous(out)
     }
 
@@ -357,6 +366,12 @@ class RaopAudioRtpReceiver(
             )
         }
 
+        /** Length of [lost] packets between two that were decoded. The packets have one common length. */
+        internal fun framesToConceal(previousTimestamp: Long, timestamp: Long, lost: Int): Int {
+            val elapsed = (timestamp - previousTimestamp).toInt()
+            return if (elapsed <= 0 || lost <= 0) 0 else (elapsed.toLong() * lost / (lost + 1)).toInt()
+        }
+
         internal fun isExpectedPeer(expected: InetAddress?, actual: InetAddress?): Boolean {
             if (expected == null) return true
             if (actual == null) return false
@@ -404,6 +419,7 @@ class RaopAudioRtpReceiver(
     private var alacKeySelector: RaopAlacKeySelector? = null
     @Volatile
     private var aesIv: ByteArray? = null
+    private data class DecodedPacket(val generation: Int, val rtpTimestamp: Long)
     private data class SessionClockAnchor(val generation: Int, val anchor: RaopClockAnchor)
 
     @Volatile
@@ -411,6 +427,8 @@ class RaopAudioRtpReceiver(
     @Volatile
     private var clockSampleRate = 0
     private var timestampedPackets = 0L
+    private var lastDecoded: DecodedPacket? = null // Guarded by decodeLock.
+    private var lostSinceDecoded = 0 // Guarded by decodeLock.
     @Volatile
     private var rxPackets: Long = 0L
     @Volatile
@@ -726,7 +744,18 @@ class RaopAudioRtpReceiver(
         val timing = clockAnchor?.takeIf { it.generation == generation }
         val sampleRate = clockSampleRate
         for (ready in packets) {
-            if (ready.payload.isEmpty()) continue
+            lostSinceDecoded += ready.lostBefore
+            if (ready.payload.isEmpty()) {
+                lostSinceDecoded++
+                continue
+            }
+            val previous = lastDecoded?.takeIf { it.generation == generation }
+            if (previous != null && lostSinceDecoded > 0) {
+                val frames = framesToConceal(previous.rtpTimestamp, ready.rtpTimestamp, lostSinceDecoded)
+                if (frames > 0) decoder.conceal(frames, generation)
+            }
+            lostSinceDecoded = 0
+            lastDecoded = DecodedPacket(generation, ready.rtpTimestamp)
             val timestampUs = if (timing != null && sampleRate > 0) {
                 timing.anchor.senderTimeUsAt(ready.rtpTimestamp, sampleRate).coerceAtLeast(0L)
             } else 0L

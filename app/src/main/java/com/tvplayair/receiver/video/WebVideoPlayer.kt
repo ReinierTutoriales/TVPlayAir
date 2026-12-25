@@ -272,7 +272,9 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         val failedVideoMimeType = (error as? ExoPlaybackException)
             ?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }
             ?.rendererFormat?.sampleMimeType?.takeIf { MimeTypes.isVideo(it) }
-        val action = recovery.next(error.errorCode, failedVideoMimeType)
+        val httpStatus = generateSequence<Throwable>(error) { it.cause }.take(6)
+            .filterIsInstance<InvalidResponseCodeException>().firstOrNull()?.responseCode
+        val action = recovery.next(error.errorCode, failedVideoMimeType, httpStatus)
         when (action) {
             DirectPlaybackRecovery.Action.GIVE_UP -> return false
             DirectPlaybackRecovery.Action.PREPARE -> Unit
