@@ -24,6 +24,7 @@ from fake_iphone import App, Music, Phone, Video
 
 PACKAGE = "com.tvplayair.receiver"
 WINDOW = 0.1
+STALL = 1.0
 COLORS = {"red": (224, 40, 40), "green": (30, 170, 60), "blue": (40, 60, 230), "yellow": (230, 200, 30),
           "magenta": (210, 40, 200)}
 MEDIA_PORT = 18_000
@@ -110,6 +111,8 @@ class Tv:
             x, y = int(width * 0.12), int(height * 0.6)
             color = frame[y:y + 8, x:x + 8, :3].reshape(-1, 3).mean(axis=0)
             self.pictures.append((at, self._picture(color), tuple(int(value) for value in color)))
+            # Without a pause the screenshots slow the emulator down.
+            time.sleep(0.1)
 
     def _picture(self, color):
         if color.max() < 28:
@@ -138,6 +141,7 @@ class Tv:
         print(f"Recorded sound: {len(joined)} bytes, {rate} Hz, {self.channels} channels, peak {peak}")
         frame = 2 * self.channels
         read = done = 0
+        stalls = []
         for at, chunk in self.chunks:
             read += len(chunk)
             piece = np.frombuffer(joined[done * frame:read // frame * frame], "<i2")[::self.channels]
@@ -145,6 +149,9 @@ class Tv:
             # Small delays of this thread must not cut the sound into pieces.
             position = int((at - self.started) * rate) - len(piece)
             if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
+                # A TV without sound writes zeros first. Without them, the emulator itself fell behind.
+                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 100):cursor].any():
+                    stalls.append((cursor / rate, position / rate))
                 cursor = max(0, position)
             piece = piece[:len(track) - cursor]
             track[cursor:cursor + len(piece)] = piece
@@ -160,6 +167,11 @@ class Tv:
             best = int(values.argmax())
             # The emulator starts with a low volume, where a tone has a peak of about 90. Silence is exactly 0.
             result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 5 else "silence"))
+        for start, end in stalls:
+            first, last = int(start / WINDOW), min(int(end / WINDOW), len(result) - 1)
+            for index in range(max(first, 1), last + 1):
+                result[index] = (result[index][0], result[index - 1][1])
+        print(f"The emulator fell behind {len(stalls)} times, {max((b - a for a, b in stalls), default=0):.2f} s at most")
         return result
 
 
