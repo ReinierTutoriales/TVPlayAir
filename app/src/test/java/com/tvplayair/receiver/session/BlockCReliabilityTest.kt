@@ -6,6 +6,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import javax.crypto.Cipher
@@ -79,16 +80,16 @@ class BlockCReliabilityTest {
         val r10 = jitter.push(10, p10, 1000L)
         assertEquals(1, r10.readyPayloads.size)
         assertArrayEquals(p10, r10.readyPayloads[0].payload)
-        assertNull(r10.missingRange)
+        assertTrue(r10.missingRanges.isEmpty())
 
         // Packet 11 lost; 12 and 13 arrive early.
         val r12 = jitter.push(12, p12, 1200L)
         assertEquals(0, r12.readyPayloads.size)
-        assertEquals(11 to 1, r12.missingRange)
+        assertEquals(listOf(11 to 1), r12.missingRanges)
 
         val r13 = jitter.push(13, p13, 1300L)
         assertEquals(0, r13.readyPayloads.size)
-        assertNull(r13.missingRange) // Already requested seq 11
+        assertTrue(r13.missingRanges.isEmpty()) // Already requested seq 11
 
         // Retransmitted packet 11 arrives -> drains 11, 12, 13 in order.
         val r11 = jitter.push(11, p11, 1100L)

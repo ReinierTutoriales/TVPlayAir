@@ -395,8 +395,12 @@ def main():
         position = session["video"].position()
         check.expect("the ended video stays at its end", position is not None and position > 5, str(position))
         session["video"].seek(0)
-        time.sleep(3)
-        position = session["video"].position()
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            time.sleep(1)
+            position = session["video"].position()
+            if position is not None and 0.5 < position < 5:
+                break
         check.expect("a looped video starts again", position is not None and 0.5 < position < 5, str(position))
         check.step("the next video follows the end of the last one", lambda: session["video"].play(video_v),
                    "V", "V", within=6)

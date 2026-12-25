@@ -67,6 +67,14 @@ adb logcat -c
 adb shell am start -W -n "$package/.MainActivity" > /dev/null
 check_receiver "open" 60
 first_pid=$(session_pid)
+for service in _airplay _raop; do
+  for _ in $(seq 15); do
+    adb logcat -d -s MdnsAdvertiser | grep -q "Confirmed $service._tcp" && break
+    sleep 2
+  done
+  adb logcat -d -s MdnsAdvertiser | grep -q "Confirmed $service._tcp"
+  report $? "open: the TV sees its own $service service on the network"
+done
 # Close the questions about battery use and opening over other apps.
 for _ in 1 2 3; do
   sleep 3

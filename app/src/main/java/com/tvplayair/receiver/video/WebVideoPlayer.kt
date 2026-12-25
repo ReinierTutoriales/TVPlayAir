@@ -23,6 +23,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -267,7 +269,10 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         val exo = player ?: return false
         val id = playbackId ?: return false
         val item = exo.currentMediaItem?.takeIf { it.mediaId == id.toString() } ?: return false
-        val action = recovery.next(error.errorCode)
+        val failedVideoMimeType = (error as? ExoPlaybackException)
+            ?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }
+            ?.rendererFormat?.sampleMimeType?.takeIf { MimeTypes.isVideo(it) }
+        val action = recovery.next(error.errorCode, failedVideoMimeType)
         when (action) {
             DirectPlaybackRecovery.Action.GIVE_UP -> return false
             DirectPlaybackRecovery.Action.PREPARE -> Unit
@@ -275,11 +280,20 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             DirectPlaybackRecovery.Action.PREPARE_AS_HLS -> exo.setMediaItem(
                 item.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build(), false
             )
+            DirectPlaybackRecovery.Action.PREPARE_WITH_H264 -> preferVideoMimeType(exo, MimeTypes.VIDEO_H264)
         }
-        Log.w(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=recovering code=${error.errorCodeName} action=$action")
+        Log.w(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=recovering code=${error.errorCodeName} action=$action " +
+            "video=${failedVideoMimeType ?: "-"}")
         // Synchronous, so the sender sees loading instead of a stopped playback.
         exo.prepare()
         return true
+    }
+
+    /** With no type, the player chooses among all the formats of the stream again. */
+    private fun preferVideoMimeType(exo: ExoPlayer, vararg mimeTypes: String) {
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setPreferredVideoMimeTypes(*mimeTypes)
+            .build()
     }
 
     private fun reportAudioReady(player: Player) {
@@ -348,6 +362,10 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             .build()
 
         return ExoPlayer.Builder(appContext)
+            .setRenderersFactory(
+                // If the first decoder of the TV does not start, the next one for that format is used.
+                DefaultRenderersFactory(appContext).setEnableDecoderFallback(true)
+            )
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buffer.build())
             .setBandwidthMeter(
@@ -449,6 +467,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         livePosition.reset()
         firstFrameLogged = false
         recovery.reset()
+        preferVideoMimeType(exo)
         endedWithError = false
         diagnostics.start(video.playbackId)
         exo.setVideoSurfaceView(surface)

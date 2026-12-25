@@ -6,6 +6,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -40,6 +41,7 @@ data class RtpAudioPacket(
     val ssrc: Long = 0L
 )
 
+/** A sender can mark silence with an empty payload. Its sequence number still counts. */
 object RtpAudioPacketParser {
     const val MIN_RTP_HEADER_BYTES = 12
 
@@ -85,7 +87,7 @@ object RtpAudioPacketParser {
         }
 
         val payloadLen = payloadEnd - headerLen
-        if (payloadLen <= 0) return null
+        if (payloadLen < 0) return null
 
         return RtpAudioPacket(
             payloadType = payloadType,
@@ -100,19 +102,22 @@ object RtpAudioPacketParser {
 
 internal class RaopRtpJitterBuffer(
     private val maxReorderWindow: Int = 48,
-    private val maxHoldPackets: Int = 24
+    private val maxHoldPackets: Int = 24,
+    private val maxGapMs: Long = 100L,
+    private val requestRetryMs: Long = 40L
 ) {
-    data class Packet(val payload: ByteArray, val rtpTimestamp: Long)
+    data class Packet(val payload: ByteArray, val rtpTimestamp: Long, val arrivalMs: Long = 0L)
 
     data class PushResult(
         val readyPayloads: List<Packet>,
-        val missingRange: Pair<Int, Int>?
+        /** First sequence number and count of each group of packets to request now. */
+        val missingRanges: List<Pair<Int, Int>> = emptyList()
     )
 
     private var nextExpectedSeq: Int = -1
-    private var lastRequestedSeq: Int = -1
     private val buffered = HashMap<Int, Packet>()
-    private val requestedMissingSeqs = HashSet<Int>()
+    /** Missing sequence numbers and the time of their last request. */
+    private val requestedMissingSeqs = HashMap<Int, Long>()
     private var activeSsrc: Long? = null
     private var retiredSsrc: Long? = null
     private var probationSsrc: Long? = null
@@ -135,7 +140,6 @@ internal class RaopRtpJitterBuffer(
         probationNextSeq = -1
         probationPacket = null
         nextExpectedSeq = initialSeq?.and(0xFFFF) ?: -1
-        lastRequestedSeq = -1
         requestedMissingSeqs.clear()
         buffered.clear()
     }
@@ -161,9 +165,10 @@ internal class RaopRtpJitterBuffer(
         seq: Int,
         payload: ByteArray,
         rtpTimestamp: Long = 0L,
-        ssrc: Long? = null
+        ssrc: Long? = null,
+        nowMs: Long = System.nanoTime() / 1_000_000L
     ): PushResult {
-        val packet = Packet(payload, rtpTimestamp)
+        val packet = Packet(payload, rtpTimestamp, nowMs)
         val normSeq = seq and 0xFFFF
         var promotedFromProbation: Pair<Int, Packet>? = null
 
@@ -188,7 +193,7 @@ internal class RaopRtpJitterBuffer(
                         probationSsrc = ssrc
                         probationNextSeq = (normSeq + 1) and 0xFFFF
                         probationPacket = normSeq to packet
-                        return PushResult(emptyList(), null)
+                        return PushResult(emptyList())
                     }
                 } else {
                     activeSsrc = ssrc
@@ -205,13 +210,12 @@ internal class RaopRtpJitterBuffer(
                     probationPacket = null
                     buffered.clear()
                     requestedMissingSeqs.clear()
-                    lastRequestedSeq = -1
                     nextExpectedSeq = promotedFromProbation?.first ?: normSeq
                 } else {
                     probationSsrc = ssrc
                     probationNextSeq = (normSeq + 1) and 0xFFFF
                     probationPacket = normSeq to packet
-                    return PushResult(emptyList(), null)
+                    return PushResult(emptyList())
                 }
             } else {
                 probationSsrc = null
@@ -229,12 +233,12 @@ internal class RaopRtpJitterBuffer(
             ready.add(firstPkt)
             ready.add(packet)
             drainContiguous(ready)
-            return PushResult(ready, null)
+            return finishPush(ready, nowMs)
         }
 
         if (nextExpectedSeq == -1) {
             nextExpectedSeq = (normSeq + 1) and 0xFFFF
-            return PushResult(listOf(packet), null)
+            return PushResult(listOf(packet))
         }
 
         val delta = (normSeq - nextExpectedSeq) and 0xFFFF
@@ -244,50 +248,70 @@ internal class RaopRtpJitterBuffer(
             ready.add(packet)
             nextExpectedSeq = (nextExpectedSeq + 1) and 0xFFFF
             drainContiguous(ready)
-            return PushResult(ready, null)
+            return finishPush(ready, nowMs)
         }
 
         // Duplicate or late packet behind nextExpectedSeq.
         if (delta > 32768) {
-            return PushResult(emptyList(), null)
+            return PushResult(emptyList())
         }
 
         // Large forward jump (stream reset / seek): flush stale buffered packets.
         if (delta > maxReorderWindow) {
             buffered.clear()
             requestedMissingSeqs.clear()
-            lastRequestedSeq = -1
             nextExpectedSeq = (normSeq + 1) and 0xFFFF
-            return PushResult(listOf(packet), null)
+            return PushResult(listOf(packet))
         }
 
         requestedMissingSeqs.remove(normSeq)
         buffered[normSeq] = packet
         val ready = ArrayList<Packet>()
-        if (buffered.size > maxHoldPackets) {
-            // Advance past unrecovered gap to bound latency.
-            val minSeq = buffered.keys.minByOrNull { (it - nextExpectedSeq) and 0xFFFF }
-            if (minSeq != null) {
-                nextExpectedSeq = minSeq
-                drainContiguous(ready)
-            }
-        }
+        // Advance past an unrecovered gap to bound latency.
+        if (buffered.size > maxHoldPackets) skipGap(ready)
+        return finishPush(ready, nowMs)
+    }
 
-        val missingCount = (normSeq - nextExpectedSeq) and 0xFFFF
-        val missingRange = if (missingCount in 1..maxReorderWindow && nextExpectedSeq != lastRequestedSeq) {
-            lastRequestedSeq = nextExpectedSeq
-            val count = missingCount.coerceAtMost(maxHoldPackets)
-            for (i in 0 until count) {
-                val missingSeq = (nextExpectedSeq + i) and 0xFFFF
-                if (!buffered.containsKey(missingSeq)) {
-                    requestedMissingSeqs.add(missingSeq)
-                }
-            }
-            nextExpectedSeq to count
-        } else {
-            null
+    /** Packets that waited too long for a missing one. The receiver asks also when nothing arrives. */
+    @Synchronized
+    fun poll(nowMs: Long = System.nanoTime() / 1_000_000L): PushResult = finishPush(ArrayList(), nowMs)
+
+    @Synchronized
+    fun hasGap(): Boolean = buffered.isNotEmpty()
+
+    private fun finishPush(ready: MutableList<Packet>, nowMs: Long): PushResult {
+        // Every held packet is behind the gap, so the first arrival tells how long the gap has been open.
+        while (buffered.isNotEmpty() && nowMs - buffered.values.minOf { it.arrivalMs } >= maxGapMs) skipGap(ready)
+        return PushResult(ready, rangesToRequest(nowMs))
+    }
+
+    private fun skipGap(out: MutableList<Packet>) {
+        val firstHeld = buffered.keys.minByOrNull { (it - nextExpectedSeq) and 0xFFFF } ?: return
+        while (nextExpectedSeq != firstHeld) {
+            requestedMissingSeqs.remove(nextExpectedSeq)
+            nextExpectedSeq = (nextExpectedSeq + 1) and 0xFFFF
         }
-        return PushResult(ready, missingRange)
+        drainContiguous(out)
+    }
+
+    private fun rangesToRequest(nowMs: Long): List<Pair<Int, Int>> {
+        if (buffered.isEmpty()) return emptyList()
+        val held = buffered.keys.maxOf { (it - nextExpectedSeq) and 0xFFFF }
+        val ranges = ArrayList<Pair<Int, Int>>()
+        for (offset in 0 until held) {
+            val seq = (nextExpectedSeq + offset) and 0xFFFF
+            if (buffered.containsKey(seq)) continue
+            val requestedMs = requestedMissingSeqs[seq]
+            if (requestedMs != null && nowMs - requestedMs < requestRetryMs) continue
+            requestedMissingSeqs[seq] = nowMs
+            val last = ranges.lastOrNull()
+            if (last != null && ((last.first + last.second) and 0xFFFF) == seq) {
+                ranges[ranges.lastIndex] = last.first to last.second + 1
+            } else {
+                ranges += seq to 1
+            }
+        }
+        return ranges
     }
 
     private fun drainContiguous(out: MutableList<Packet>) {
@@ -307,6 +331,7 @@ internal class RaopRtpJitterBuffer(
  */
 class RaopAudioRtpReceiver(
     private val payloadObserver: ((ByteArray, Int) -> Unit)? = null,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
@@ -315,6 +340,7 @@ class RaopAudioRtpReceiver(
         const val DEFAULT_CONTROL_PORT = 6001
         const val DEFAULT_TIMING_PORT = 6002
         private const val MAX_UDP_PACKET = 4096
+        private const val GAP_POLL_MS = 20
 
         internal fun buildRetransmitRequest(firstSeq: Int, count: Int): ByteArray {
             val seq = firstSeq and 0xFFFF
@@ -590,7 +616,7 @@ class RaopAudioRtpReceiver(
             }
             return true
         }
-        if (payloadType == 0x56 && length > 4 + RtpAudioPacketParser.MIN_RTP_HEADER_BYTES) {
+        if (payloadType == 0x56 && length >= 4 + RtpAudioPacketParser.MIN_RTP_HEADER_BYTES) {
             val parsed = RtpAudioPacketParser.parse(rxBuf, length - 4, baseOffset = 4) ?: return false
             if (parsed.payloadType != 96) return false
             return enqueueRtpPacket(session, parsed, rxBuf, retransmitted = true)
@@ -616,7 +642,12 @@ class RaopAudioRtpReceiver(
         while (!session.closed.get() && !udp.isClosed) {
             packet.length = rxBuf.size
             try {
+                // Only an open gap needs a timer, because the next packet may never come.
+                udp.soTimeout = if (jitterBuffer.hasGap()) GAP_POLL_MS else 0
                 udp.receive(packet)
+            } catch (_: SocketTimeoutException) {
+                releaseOverduePackets(session)
+                continue
             } catch (error: IOException) {
                 if (!udp.isClosed && !session.closed.get()) {
                     Log.w(TAG, "Audio socket read failed", error)
@@ -669,21 +700,38 @@ class RaopAudioRtpReceiver(
                 seq = packet.sequenceNumber,
                 payload = payload,
                 rtpTimestamp = packet.timestamp,
-                ssrc = packet.ssrc
+                ssrc = packet.ssrc,
+                nowMs = nowMs()
             )
             acceptedAny = result.readyPayloads.isNotEmpty()
-            val timing = clockAnchor?.takeIf { it.generation == generation }
-            val sampleRate = clockSampleRate
-            for (ready in result.readyPayloads) {
-                val timestampUs = if (timing != null && sampleRate > 0) {
-                    timing.anchor.senderTimeUsAt(ready.rtpTimestamp, sampleRate).coerceAtLeast(0L)
-                } else 0L
-                decodeAudioPayload(ready.payload, 0, ready.payload.size, generation, timestampUs)
-            }
-            result.missingRange
+            decodeReady(result.readyPayloads, generation)
+            result.missingRanges
         }
-        missing?.let { (firstMissing, count) -> sendRetransmitRequest(session, firstMissing, count) }
+        missing.forEach { (firstMissing, count) -> sendRetransmitRequest(session, firstMissing, count) }
         return acceptedAny
+    }
+
+    internal fun releaseOverduePackets(session: TransportSession) {
+        val missing = synchronized(decodeLock) {
+            if (session.closed.get() || activeTransport !== session) return
+            val result = jitterBuffer.poll(nowMs())
+            decodeReady(result.readyPayloads, session.generation)
+            result.missingRanges
+        }
+        missing.forEach { (firstMissing, count) -> sendRetransmitRequest(session, firstMissing, count) }
+    }
+
+    /** Call with decodeLock held. */
+    private fun decodeReady(packets: List<RaopRtpJitterBuffer.Packet>, generation: Int) {
+        val timing = clockAnchor?.takeIf { it.generation == generation }
+        val sampleRate = clockSampleRate
+        for (ready in packets) {
+            if (ready.payload.isEmpty()) continue
+            val timestampUs = if (timing != null && sampleRate > 0) {
+                timing.anchor.senderTimeUsAt(ready.rtpTimestamp, sampleRate).coerceAtLeast(0L)
+            } else 0L
+            decodeAudioPayload(ready.payload, 0, ready.payload.size, generation, timestampUs)
+        }
     }
 
     private fun decodeAudioPayload(buf: ByteArray, offset: Int, length: Int, generation: Int, senderTimeUs: Long) {
