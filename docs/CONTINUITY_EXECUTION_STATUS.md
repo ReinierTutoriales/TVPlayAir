@@ -309,7 +309,7 @@ El fondo desenfocado se calcula por software, así que funciona desde Android 10
 | Con el móvil bloqueado durante un vídeo, el TV cerraba a los 30 s su conexión de control si otra app del móvil seguía consultando | Solo la app dueña del TV cuenta como conexión de control vigente |
 | La música nueva tardaba 1,5 s de sonido en retirar un vídeo que la otra app no había detenido | 0,4 s si el emisor además describe la canción o su progreso; sin esa señal siguen siendo 1,5 s |
 
-Cada app simulada tiene un color y un tono propios, y la prueba graba a la vez la imagen y el sonido del emulador. En los 33 pasos la pantalla y el sonido terminaron en la última app elegida:
+Cada app simulada tiene un color y un tono propios, y la prueba graba a la vez la imagen y el sonido del emulador. En las últimas cuatro pasadas, los 33 pasos terminaron con la imagen y el sonido de la última app elegida. Tiempos de una de las pasadas:
 
 | Caso | Resultado medido |
 |---|---|
