@@ -264,4 +264,20 @@ class AirPlayPlaybackEventsTest {
             assertFalse(events.isSessionOpenFor("phone"))
         }
     }
+
+    @Test
+    fun onlyTheAppThatOwnsTheTvMayControlIt() {
+        val events = AirPlayPlaybackEvents()
+        val youtube = AirPlayPlaybackEvents.SessionKey("phone", "youtube")
+        val safari = AirPlayPlaybackEvents.SessionKey("phone", "safari")
+        assertTrue(events.mayControl(youtube))
+        events.start(youtube)
+        events.start(safari)
+
+        assertTrue(events.mayControl(safari))
+        assertTrue(events.mayControl(AirPlayPlaybackEvents.SessionKey("phone", null)))
+        assertFalse(events.mayControl(youtube))
+        events.finish(events.playingId()!!)
+        assertTrue(events.mayControl(youtube))
+    }
 }

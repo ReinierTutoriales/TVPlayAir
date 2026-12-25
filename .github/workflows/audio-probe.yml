@@ -19,17 +19,12 @@ jobs:
           E="$ANDROID_HOME/emulator"
           $E/emulator -version | head -2
           find $E -name "*pulse*" -o -name "*asound*" -o -name "*sndio*" | head
-          Q=$E/qemu/linux-x86_64/qemu-system-x86_64-headless
-          strings $Q | grep -iE "libpulse|QEMU_PA|QEMU_AUDIO|QEMU_WAV|\.wav|alsa" | head -40
-          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=tv; pactl set-default-sink tv; pactl info | head -12
-          ls -la $XDG_RUNTIME_DIR/pulse /run/user/$(id -u)/pulse || true
-          try() { echo "=== $*"; env "${@:2}" timeout 45 $E/emulator -avd tv -no-window $1 -no-boot-anim -no-snapshot -gpu swiftshader_indirect -verbose > e.log 2>&1; grep -iE "audio|pulse|alsa" e.log | head -12; }
-          (sleep 38; pactl list short sink-inputs) &
+          set +e
+          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=tv; pactl set-default-sink tv
+          try() { echo "=== $*"; (sleep 32; pactl list short sink-inputs; ls -la /tmp/*.wav qemu*.wav 2>/dev/null) & env "${@:2}" timeout -k 3 40 $E/emulator -avd tv -no-window $1 -no-boot-anim -no-snapshot -gpu swiftshader_indirect -verbose > e.log 2>&1; grep -iE "audio|pulse|alsa|wav" e.log | head -14; wait; pkill -9 qemu; sleep 2; }
           try "-audio pa" A=1
-          (sleep 38; pactl list short sink-inputs) &
-          try "-audio pa" PULSE_SERVER=unix:$(pactl info | sed -n 's/Server String: //p') LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/pulseaudio
-          (sleep 38; pactl list short sink-inputs) &
+          try "-audio pa" LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu/pulseaudio
+          try "-audio wav" QEMU_WAV_PATH=/tmp/o.wav
+          try "" QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=/tmp/p.wav
           try "-audio alsa" A=1
-          (sleep 38; pactl list short sink-inputs) &
-          try "" A=1
-          try "-audio wav" QEMU_WAV_PATH=/tmp/o.wav; ls -la /tmp/o.wav *.wav || true
+          true
