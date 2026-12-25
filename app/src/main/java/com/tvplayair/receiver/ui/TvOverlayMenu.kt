@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,9 +50,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -69,8 +67,8 @@ import kotlinx.coroutines.delay
 
 private val PanelText = Color(0xFFF2F2F2)
 private val SecondaryText = Color(0xFFC4C7CF)
-private val StandbyBackdrop = Brush.radialGradient(listOf(Color(0xFF1B2740), Color.Black), radius = 1600f)
-private val VideoControlsScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xE8000000)))
+private val VideoControlsScrim =
+    Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0x99000000), 1f to Color(0xF2000000))
 private const val SEEK_BUTTON_SEC = 10.0
 
 @Composable
@@ -100,6 +98,7 @@ fun TvOverlayMenu(
                 TvNowPlayingScreen(
                     title = direct?.title ?: remote?.track?.title,
                     artist = direct?.artist ?: remote?.track?.artist,
+                    album = direct?.album ?: remote?.track?.album,
                     artwork = if (direct != null) direct.artwork else remote?.artwork,
                     progress = remote?.progress
                 ) {
@@ -112,6 +111,7 @@ fun TvOverlayMenu(
                             // Direct playback must never expose DACP controls from a previous audio session.
                             onAudioCommand = onAudioCommand.takeIf { direct == null },
                             seek = seek,
+                            audioRunning = remote?.progress?.running,
                             onOpenMenu = onOpenMenu
                         )
                     }
@@ -254,7 +254,7 @@ private fun TvVideoControls(
         Column(
             modifier = Modifier.fillMaxWidth()
                 .background(VideoControlsScrim)
-                .padding(start = 48.dp, end = 48.dp, top = 64.dp, bottom = 28.dp),
+                .padding(start = 56.dp, end = 56.dp, top = 112.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -264,13 +264,16 @@ private fun TvVideoControls(
                 val cover = rememberUniformArtwork(telemetry.artwork, 60.dp)
                 if (cover != null) AlbumCover(cover, 60.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        text = telemetry.title ?: stringResource(R.string.video_playback),
-                        color = PanelText,
-                        style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    telemetry.title?.let {
+                        Text(
+                            text = it,
+                            color = PanelText,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     val details = listOfNotNull(telemetry.artist, telemetry.album)
                         .distinct().filter { it != telemetry.title }
                     if (details.isNotEmpty()) {
@@ -292,7 +295,7 @@ private fun TvVideoControls(
                 }
             }
             if (telemetry.hasDuration) PlaybackTimeline(telemetry, seek)
-            TvPlaybackControls(telemetry, onToggle, Modifier.align(Alignment.CenterHorizontally), seek = seek)
+            TvPlaybackControls(telemetry, onToggle, seek = seek)
         }
     }
 }
@@ -306,7 +309,7 @@ private fun PlaybackTimeline(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
     ) {
         Text(videoTime(seek.positionSec), color = PanelText, style = MaterialTheme.typography.labelLarge)
         PlaybackProgress(telemetry, seek, Modifier.weight(1f))
-        Text(videoTime(telemetry.durationSec), color = SecondaryText, style = MaterialTheme.typography.labelLarge)
+        Text("-" + videoTime(telemetry.durationSec - seek.positionSec), color = SecondaryText, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -360,6 +363,7 @@ private fun TvPlaybackControls(
     modifier: Modifier = Modifier,
     onAudioCommand: ((DacpCommand) -> Unit)? = null,
     seek: SeekPreview? = null,
+    audioRunning: Boolean? = null,
     onOpenMenu: (() -> Unit)? = null
 ) {
     val initialFocus = remember { FocusRequester() }
@@ -379,7 +383,7 @@ private fun TvPlaybackControls(
             })
         }
         if (canToggle) {
-            val (label, icon) = when (telemetry?.playWhenReady) {
+            val (label, icon) = when (if (telemetry != null) telemetry.playWhenReady else audioRunning) {
                 true -> R.string.video_pause to R.drawable.ic_tv_pause
                 false -> R.string.video_play to R.drawable.ic_tv_play
                 null -> R.string.audio_play_pause to R.drawable.ic_tv_play_pause
@@ -422,66 +426,5 @@ internal fun playbackTime(total: Long): String {
         String.format(Locale.ROOT, "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
     } else {
         String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
-    }
-}
-
-@Composable
-private fun TvStandbyScreen(state: TvOverlayState, interactive: Boolean, onOpenMenu: () -> Unit) {
-    val status = state.standbyStatusText
-    val statusColor = when (status) {
-        R.string.receiver_connected, R.string.receiver_airplay_ready -> Color(0xFF9FE5BE)
-        R.string.receiver_unavailable, R.string.receiver_network_unavailable -> Color(0xFFFFBE98)
-        else -> Color(0xFFACCBFF)
-    }
-    Box(
-        modifier = Modifier.fillMaxSize().background(StandbyBackdrop)
-            .padding(horizontal = 58.dp, vertical = 28.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_tv_airplay),
-                contentDescription = null,
-                modifier = Modifier.size(56.dp),
-                tint = Color.White
-            )
-            Text(
-                text = state.receiverName,
-                style = MaterialTheme.typography.displayMedium,
-                color = PanelText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(10.dp).background(statusColor, CircleShape))
-                Text(stringResource(status), color = PanelText, style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                stringResource(R.string.standby_help),
-                color = SecondaryText,
-                style = MaterialTheme.typography.bodyLarge
-            )
-            // Keep the space so the text does not move when the settings open.
-            Box(Modifier.padding(top = 8.dp).height(48.dp)) {
-                if (interactive) SettingsButton(onOpenMenu)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsButton(onClick: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Button(onClick = onClick, modifier = Modifier.focusRequester(focus)) {
-        Icon(painterResource(R.drawable.ic_tv_settings), contentDescription = null, modifier = Modifier.size(20.dp))
-        Text(stringResource(R.string.settings_title), Modifier.padding(start = 8.dp))
     }
 }

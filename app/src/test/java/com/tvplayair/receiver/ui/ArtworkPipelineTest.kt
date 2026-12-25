@@ -44,23 +44,28 @@ class ArtworkPipelineTest {
     }
 
     @Test
-    fun coverColorFollowsTheMainHueAndKeepsWhiteTextReadable() {
-        // A red cover with a wide white border and a little blue must stay red.
-        val cover = IntArray(60) { 0xFFFFFFFF.toInt() } + IntArray(36) { 0xFFE01020.toInt() } +
-            IntArray(4) { 0xFF1020E0.toInt() }
-        val color = dominantColor(cover)
-        val red = color ushr 16 and 0xFF
-        assertTrue(red > 100 && (color and 0xFF) < 40 && (color ushr 8 and 0xFF) < 40)
+    fun backdropKeepsTheColorsOfTheCoverAndTheTextReadable() {
+        val side = 48
+        // Red on the left and blue on the right.
+        val cover = IntArray(side * side) { if (it % side < side / 2) 0xFFFF2020.toInt() else 0xFF2020FF.toInt() }
+        val shown = backdropPixels(cover, side)
+        val left = shown[side * 10 + 2]
+        val right = shown[side * 10 + side - 3]
+        assertTrue((left ushr 16 and 0xFF) > (left and 0xFF) * 3)
+        assertTrue((right and 0xFF) > (right ushr 16 and 0xFF) * 3)
+        // The border between them is soft.
+        val middle = shown[side * 10 + side / 2]
+        assertTrue((middle ushr 16 and 0xFF) in 40..90 && (middle and 0xFF) in 40..90)
 
-        assertEquals(NO_COVER_COLOR, dominantColor(IntArray(10)))
         for (pixel in intArrayOf(0xFFFFFF, 0xFFFF00, 0x00FF00, 0x00FFFF, 0xFF0000, 0x808080, 0)) {
-            val shown = dominantColor(IntArray(10) { pixel or (0xFF shl 24) })
+            val color = backdropPixels(IntArray(side * side) { pixel or (0xFF shl 24) }, side)[side]
             fun linear(shift: Int): Double {
-                val value = (shown ushr shift and 0xFF) / 255.0
+                val value = (color ushr shift and 0xFF) / 255.0
                 return if (value <= 0.04045) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
             }
             val luminance = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
             assertTrue(1.05 / (luminance + 0.05) >= 4.5)
         }
+        assertEquals(0xFF000000.toInt(), backdropPixels(IntArray(side * side), side)[0])
     }
 }

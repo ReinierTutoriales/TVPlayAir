@@ -37,7 +37,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.darkColorScheme
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.diagnostics.lastReceiverExit
 import com.tvplayair.receiver.audio.AudioContinuityService
@@ -46,12 +45,14 @@ import com.tvplayair.receiver.control.DacpCommand
 import com.tvplayair.receiver.network.ReceiverIdentityHelper
 import com.tvplayair.receiver.network.ReceiverVideoSettings
 import com.tvplayair.receiver.network.ReceiverIdentityStore
+import com.tvplayair.receiver.network.localNetworkText
 import com.tvplayair.receiver.session.BootReceiver
 import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.session.SessionConnection
 import com.tvplayair.receiver.session.RaopNowPlaying
 import com.tvplayair.receiver.session.SessionEventListener
 import com.tvplayair.receiver.session.SessionService
+import com.tvplayair.receiver.ui.TvColors
 import com.tvplayair.receiver.ui.TvOverlayMenu
 import com.tvplayair.receiver.ui.TvOverlayState
 import com.tvplayair.receiver.video.DIRECT_STARTUP_TIMEOUT_MS
@@ -168,7 +169,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
         val overlayComposeView = ComposeView(this).apply {
             setContent {
-                MaterialTheme(colorScheme = darkColorScheme()) {
+                MaterialTheme(colorScheme = TvColors) {
                     val audioGeneration = overlayState.audioGeneration
                     TvOverlayMenu(
                         state = overlayState,
@@ -281,7 +282,9 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
         sessionListener = object : SessionEventListener {
             override fun onReceiverAvailability(availability: ReceiverAvailability) {
-                overlayState = overlayState.copy(receiverAvailability = availability)
+                overlayState = overlayState.copy(
+                    receiverAvailability = availability, network = localNetworkText(this@MainActivity)
+                )
             }
 
             override fun onSharedMemoryReady(generationId: Int, activeDirectPlaybackId: Long) {
@@ -781,6 +784,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         overlayState = overlayState.copy(
             overlayAccessGranted = Settings.canDrawOverlays(this),
             lastReceiverExit = lastReceiverExit(this),
+            network = localNetworkText(this),
             backgroundAccessGranted = getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(packageName) == true,
             notificationsEnabled = manager?.areNotificationsEnabled() == true &&
