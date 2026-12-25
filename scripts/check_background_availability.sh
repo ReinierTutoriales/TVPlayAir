@@ -13,7 +13,6 @@ report() {
 }
 
 session_pid() { adb shell pidof "$package:session" | tr -d '\r'; }
-ui_pid() { adb shell pidof "$package" | tr -d '\r'; }
 
 wait_for_receiver() {
   local deadline=$((SECONDS + $1))
@@ -94,16 +93,14 @@ check_music_controls "closed with Back" music-closed
 wait "$music"
 report $? "closed with Back: the music session ends without errors"
 
-if adb root > /dev/null 2>&1; then
-  adb wait-for-device
-  sleep 3
-  forward
-  adb shell input keyevent KEYCODE_HOME
-  ui=$(ui_pid)
-  [ -n "$ui" ] && adb shell kill -9 "$ui"
-  adb shell kill -9 "$(session_pid)"
-  check_receiver "killed in the background" 120
-fi
+adb shell input keyevent KEYCODE_HOME
+sleep 5
+old_pid=$(session_pid)
+adb shell am crash "$old_pid"
+sleep 2
+check_receiver "after a crash in the background" 120
+[ -n "$(session_pid)" ] && [ "$(session_pid)" != "$old_pid" ]
+report $? "after a crash in the background: Android started a new process"
 
 echo "--- mDNS"
 adb shell dumpsys servicediscovery 2> /dev/null | grep -iE "airplay|raop" | tail -20

@@ -17,6 +17,7 @@ data class TvOverlayState(
     val overlayAccessGranted: Boolean = false,
     val notificationsEnabled: Boolean = false,
     val backgroundAccessGranted: Boolean = false,
+    val lastReceiverExit: String? = null,
     val autoStartReceiver: Boolean = true,
     val audioOffsetMs: Int = 0,
     val presentationState: PresentationState = PresentationState.IDLE,

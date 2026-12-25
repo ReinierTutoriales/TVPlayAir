@@ -104,6 +104,14 @@ internal fun TvSettingsPanel(
                 ),
                 onClick = onRequestBackgroundAccess
             )
+            state.lastReceiverExit?.let { exit ->
+                SettingsItem(
+                    icon = R.drawable.ic_tv_power,
+                    title = stringResource(R.string.settings_last_exit),
+                    detail = exit,
+                    onClick = {}
+                )
+            }
             if (state.overlayAccessGranted) {
                 SettingsItem(
                     icon = R.drawable.ic_tv_open,

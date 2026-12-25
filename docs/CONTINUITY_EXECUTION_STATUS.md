@@ -263,3 +263,24 @@ Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos)
 | Varias carátulas seguidas podían llenar el búfer de Binder y perder la nueva | Viajan por `SharedMemory` |
 
 La pantalla usa el color principal de la carátula como fondo y muestra portada, título, artista, progreso y controles. El progreso es el que envía el iPhone (`progress:`) y se detiene con `FLUSH`.
+
+## Segundo plano y controles de música, 2026-12-25
+
+La prueba de la v0.1.0 en el TV falló en dos puntos: el receptor desaparecía de AirPlay al minimizar la app y la pantalla de música no tenía anterior ni siguiente. **Implementado**, con validación en el TV **pendiente** (puertas 25 a 27).
+
+La v0.1.0 **no** reproduce la desaparición en los emuladores de Android TV 12 y 14: tras 75 s minimizada, el puerto y el servicio en primer plano siguen activos. La causa en el TV real no está confirmada. Se corrigen los puntos del código que podían provocarla:
+
+| Riesgo encontrado | Corrección |
+|---|---|
+| El bloqueo Wi-Fi de baja latencia solo actúa con la app en pantalla | Se añade el de alto rendimiento, que también actúa minimizada (hasta Android 13) |
+| Si Android negaba el primer plano al reiniciar el servicio, el receptor se detenía para siempre | Sigue activo y lo reintenta |
+| El anuncio mDNS y los puertos dejaban de reintentarse tras tres fallos | Reintentan cada 30 s; se anuncia de nuevo si el sistema retira el servicio o al encender la pantalla |
+| Android podía congelar el proceso que reproduce con la app minimizada | El receptor se vincula a él mientras hay conexión |
+| Con la app cerrada, la música conectaba pero nadie la reproducía | Un servicio la reproduce sin abrir la pantalla |
+| Tras un cierre por memoria nada volvía a abrir el receptor | Un trabajo periódico lo inicia; desde Android 12 requiere la exención de batería, que la app solicita |
+
+Ajustes muestra el motivo del último cierre del receptor (Android 11 o posterior).
+
+Anterior y siguiente dependían de que NSD encontrase el servicio DACP del iPhone. Si fallaba, los botones se ocultaban. Ahora se muestran siempre y el receptor pregunta además el puerto directamente al emisor (mDNS unidifusión), con reintentos. Si el emisor no ofrece control, la pantalla lo indica al pulsar.
+
+`scripts/check_background_availability.sh` comprueba estos casos en un TV o emulador y se ejecuta en CI.

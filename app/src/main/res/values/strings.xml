@@ -35,6 +35,12 @@
     <string name="settings_auto_start">Iniciar con el televisor</string>
     <string name="settings_background">Mantener activo en segundo plano</string>
     <string name="settings_background_granted">El televisor no lo cierra para ahorrar energía</string>
+    <string name="settings_last_exit">Último cierre del receptor</string>
+    <string name="settings_last_exit_detail">%1$s · %2$s (código %3$d/%4$d)</string>
+    <string name="exit_low_memory">Falta de memoria</string>
+    <string name="exit_failure">Fallo de la app</string>
+    <string name="exit_forced">Cierre forzado por el usuario o el televisor</string>
+    <string name="exit_system">Lo cerró el sistema</string>
     <string name="receiver_background_settings_unavailable">El televisor no muestra el ajuste de ahorro de energía.</string>
     <string name="audio_control_unavailable">El dispositivo que envía la música no responde al control remoto. Cambia la pista desde él.</string>
     <string name="settings_resolution">Límite de resolución</string>

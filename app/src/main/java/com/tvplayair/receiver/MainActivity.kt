@@ -39,6 +39,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
+import com.tvplayair.receiver.diagnostics.lastReceiverExit
 import com.tvplayair.receiver.audio.AudioContinuityService
 import com.tvplayair.receiver.audio.OboeAudioConsumer
 import com.tvplayair.receiver.control.DacpCommand
@@ -759,6 +760,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         val receiverChannel = manager?.getNotificationChannel(SessionService.RECEIVER_CHANNEL_ID)
         overlayState = overlayState.copy(
             overlayAccessGranted = Settings.canDrawOverlays(this),
+            lastReceiverExit = lastReceiverExit(this),
             backgroundAccessGranted = getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(packageName) == true,
             notificationsEnabled = manager?.areNotificationsEnabled() == true &&
