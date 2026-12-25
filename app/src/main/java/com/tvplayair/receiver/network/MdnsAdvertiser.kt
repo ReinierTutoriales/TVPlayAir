@@ -120,6 +120,16 @@ class MdnsAdvertiser(
         private const val TAG = "MdnsAdvertiser"
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
         private const val SLOW_RETRY_MS = 30_000L
+        private const val VERIFY_TIMEOUT_MS = 10_000L
+
+        private val escapedByte = Regex("""\\(\d{3})""")
+
+        /** Some Android versions report a name with DNS escapes, such as "\032" for a space. */
+        internal fun isSameInstance(a: String?, b: String?): Boolean =
+            a != null && b != null && unescape(a).equals(unescape(b), ignoreCase = true)
+
+        private fun unescape(name: String): String =
+            escapedByte.replace(name) { it.groupValues[1].toInt().toChar().toString() }
     }
 
     private val appContext = context.applicationContext
@@ -272,10 +282,17 @@ class MdnsAdvertiser(
     ) {
         private var listener: NsdManager.RegistrationListener? = null
         private var failures = 0
+        private var verification: NsdManager.DiscoveryListener? = null
+        private var announcedAgain = false
         private val isAirPlay = serviceType == MdnsTxtRecords.AIRPLAY_SERVICE_TYPE
         private val retry = Runnable {
             synchronized(this@MdnsAdvertiser) {
                 if (advertisements[serviceType] === this) register()
+            }
+        }
+        private val verifyTimeout = Runnable {
+            synchronized(this@MdnsAdvertiser) {
+                if (advertisements[serviceType] === this && verification != null) onNotSeen()
             }
         }
 
@@ -292,6 +309,7 @@ class MdnsAdvertiser(
                         if (listener === this) {
                             Log.i(TAG, "Registered $serviceType as ${serviceInfo.serviceName}:${info.port}")
                             if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.AVAILABLE)
+                            verify(serviceInfo.serviceName)
                         }
                     }
                 }
@@ -326,7 +344,66 @@ class MdnsAdvertiser(
             }
         }
 
+        /** Android can report a registration that never reaches the network, so look for it there. */
+        private fun verify(registeredName: String?) {
+            stopVerification()
+            val search = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(type: String) = Unit
+                override fun onDiscoveryStopped(type: String) = Unit
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
+                override fun onStopDiscoveryFailed(type: String, errorCode: Int) = Unit
+
+                override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
+                    synchronized(this@MdnsAdvertiser) {
+                        if (verification !== this) return
+                        Log.w(TAG, "Could not check $serviceType on the network (code=$errorCode)")
+                        handler.removeCallbacks(verifyTimeout)
+                        verification = null
+                    }
+                }
+
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    synchronized(this@MdnsAdvertiser) {
+                        if (verification !== this || !isSameInstance(serviceInfo.serviceName, registeredName)) return
+                        Log.i(TAG, "Confirmed $serviceType on the network")
+                        stopVerification()
+                    }
+                }
+            }
+            verification = search
+            runCatching { manager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, search) }
+                .onSuccess { handler.postDelayed(verifyTimeout, VERIFY_TIMEOUT_MS) }
+                .onFailure {
+                    Log.w(TAG, "Could not check $serviceType on the network", it)
+                    verification = null
+                }
+        }
+
+        /**
+         * Announces once more. Some devices never see their own services, so a second miss keeps
+         * the registration: removing it again could hide a receiver that phones do see.
+         */
+        private fun onNotSeen() {
+            stopVerification()
+            if (announcedAgain) {
+                Log.w(TAG, "$serviceType is registered, but this device does not see it")
+                return
+            }
+            announcedAgain = true
+            Log.w(TAG, "$serviceType is registered but not visible; announcing it again")
+            stop()
+            register()
+        }
+
+        private fun stopVerification() {
+            handler.removeCallbacks(verifyTimeout)
+            val search = verification ?: return
+            verification = null
+            runCatching { manager.stopServiceDiscovery(search) }
+        }
+
         private fun scheduleRetry() {
+            stopVerification()
             listener = null
             val delayMs = retryDelaysMs.getOrNull(failures++)
             if (delayMs == null) {
@@ -338,6 +415,7 @@ class MdnsAdvertiser(
 
         fun stop() {
             handler.removeCallbacks(retry)
+            stopVerification()
             val attempt = listener ?: return
             listener = null
             runCatching { manager.unregisterService(attempt) }

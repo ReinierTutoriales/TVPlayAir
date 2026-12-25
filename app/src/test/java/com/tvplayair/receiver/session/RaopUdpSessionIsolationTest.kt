@@ -128,7 +128,8 @@ class RaopUdpSessionIsolationTest {
         val currentGen = 2
         val decoded = mutableListOf<Pair<ByteArray, Int>>()
         val receiver = RaopAudioRtpReceiver(
-            payloadObserver = { bytes, gen -> decoded.add(bytes to gen) }
+            payloadObserver = { bytes, gen -> decoded.add(bytes to gen) },
+            nowMs = { 0L }
         )
         try {
             val iphone = InetAddress.getByName("192.168.1.50")
@@ -164,6 +165,38 @@ class RaopUdpSessionIsolationTest {
 
             // Duplicate 0x56 for seq 501 after recovery is rejected.
             assertFalse(receiver.ingestControlDatagram(transportB, valid501, valid501.size, iphone, 55002))
+        } finally {
+            receiver.stop()
+        }
+    }
+
+    @Test
+    fun `an empty packet is not decoded and overdue packets are released`() {
+        var now = 0L
+        val decoded = mutableListOf<Byte>()
+        val receiver = RaopAudioRtpReceiver(
+            payloadObserver = { bytes, _ -> decoded.add(bytes.single()) },
+            nowMs = { now }
+        )
+        try {
+            val iphone = InetAddress.getByName("192.168.1.50")
+            assertTrue(receiver.start(iphone, remoteControlPort = 55002, owner = Any(), generation = 1))
+            val transport = receiver.currentTransportForTest()!!
+            fun receive(seq: Int, payload: ByteArray) {
+                val packet = buildRtpAudioPacket(seq, seq * 352L, 0x3333_4444L, payload)
+                receiver.ingestAudioDatagram(transport, packet, packet.size, iphone)
+            }
+            receive(1, byteArrayOf(1))
+            receive(2, ByteArray(0))
+            receive(3, byteArrayOf(3))
+            assertEquals(listOf<Byte>(1, 3), decoded)
+
+            receive(5, byteArrayOf(5))
+            receiver.releaseOverduePackets(transport)
+            assertEquals(listOf<Byte>(1, 3), decoded)
+            now = 100L
+            receiver.releaseOverduePackets(transport)
+            assertEquals(listOf<Byte>(1, 3, 5), decoded)
         } finally {
             receiver.stop()
         }

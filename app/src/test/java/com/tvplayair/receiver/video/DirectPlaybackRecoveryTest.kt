@@ -1,5 +1,6 @@
 package com.tvplayair.receiver.video
 
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import com.tvplayair.receiver.video.DirectPlaybackRecovery.Action
 import org.junit.Assert.assertEquals
@@ -38,5 +39,22 @@ class DirectPlaybackRecoveryTest {
     fun permanentErrorsAreReportedImmediately() {
         assertEquals(Action.GIVE_UP, recovery.next(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
         assertEquals(Action.GIVE_UP, recovery.next(PlaybackException.ERROR_CODE_DECODING_FAILED))
+    }
+
+    @Test
+    fun rejectedVideoFormatIsRetriedWithH264OnlyOncePerPlayback() {
+        val code = PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        assertEquals(Action.PREPARE_WITH_H264, recovery.next(code, MimeTypes.VIDEO_H265))
+        recovery.onPlaying()
+        assertEquals(Action.GIVE_UP, recovery.next(code, MimeTypes.VIDEO_H265))
+
+        recovery.reset()
+        assertEquals(Action.PREPARE_WITH_H264, recovery.next(code, MimeTypes.VIDEO_H265))
+    }
+
+    @Test
+    fun failedH264IsNotRetriedWithH264() {
+        assertEquals(Action.GIVE_UP,
+            recovery.next(PlaybackException.ERROR_CODE_DECODING_FAILED, MimeTypes.VIDEO_H264))
     }
 }
