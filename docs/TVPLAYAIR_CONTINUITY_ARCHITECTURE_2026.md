@@ -222,7 +222,7 @@ first_frame de una sola generacion.
 
 ### Búfer inicial de audio RAOP
 
-La salida RAOP acumula 50 ms de PCM de la generación vigente al iniciar
+La salida RAOP acumula 250 ms de PCM de la generación vigente al iniciar
 y después de quedarse sin muestras. El lector comprueba los paquetes
 publicados sin consumirlos ni bloquear el callback. La espera deliberada
 no suma al contador de falta de muestras. Oboe conserva su configuración

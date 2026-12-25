@@ -336,3 +336,18 @@ El iPhone simulado no reproduce el audio cifrado con FairPlay ni el comportamien
 | El vídeo esperaba 1,5 s de datos antes de empezar | Espera 0,7 s, y 2 s si se queda sin datos a mitad |
 
 AirPlay no ofrece una orden propia de anterior o siguiente para vídeo: el TV la envía al control remoto (DACP) del móvil y la app emisora decide si la cumple. Un vídeo suelto de Safari, por ejemplo, no tiene siguiente.
+
+## Controles, calidad y estabilidad, 2026-12-25
+
+**Implementado** y comprobado en el emulador. Validación en el TV con un iPhone real **pendiente**.
+
+| Aspecto | Antes | Ahora |
+|---|---|---|
+| Controles en pantalla | Vídeo con saltos de 10 s; botones de 48 y 60 dp | Solo anterior, pausa y siguiente, en audio y en vídeo; 56 y 72 dp |
+| Pulsación antes de encontrar el control remoto del móvil | Se perdía | Espera hasta 4 s y se envía una vez |
+| Conversión de 44,1 a 48 kHz | Interpolación cúbica: distorsión a 22 dB del tono en 10 kHz y pérdida de 2,9 dB en 16 kHz | Filtro sinc de 64 coeficientes: más de 65 dB en 1, 10 y 16 kHz (`PcmResamplerQualityTest`) |
+| Reserva de sonido RAOP | 50 ms, cola de 0,5 s | 250 ms, cola de 2 s; un paquete perdido tiene 24 paquetes de margen para repetirse |
+| Reserva de vídeo | 30 s | 50 s, con un límite de memoria entre 32 y 80 MB |
+| Calidad inicial del vídeo adaptativo | La estimación por defecto de Media3 | 8 Mbit/s hasta la primera medición |
+
+La reserva de sonido añade unos 0,2 s al inicio de la música.

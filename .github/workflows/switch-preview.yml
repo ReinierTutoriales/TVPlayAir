@@ -8,7 +8,7 @@ jobs:
   switching:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: {fail-fast: false, matrix: {n: [1, 2]}}
+    strategy: {fail-fast: false, matrix: {n: [1, 2, 3, 4]}}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-java@v6.3.0
