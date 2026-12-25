@@ -68,4 +68,22 @@ class ArtworkPipelineTest {
         }
         assertEquals(0xFF000000.toInt(), backdropPixels(IntArray(side * side), side)[0])
     }
+
+    @Test
+    fun accentKeepsTheStrongestColorAndIsLight() {
+        val gray = 0xFF404040.toInt()
+        val orange = accentColor(IntArray(100) { if (it < 40) 0xFFB04010.toInt() else gray })
+        assertEquals(255, orange ushr 16 and 0xFF)
+        assertTrue((orange ushr 8 and 0xFF) in 159..200)
+        assertTrue((orange and 0xFF) in 150..165)
+        assertEquals(0xFF, orange ushr 24)
+    }
+
+    @Test
+    fun accentOfACoverWithoutColorIsGray() {
+        val light = 0xFFE3E3E3.toInt()
+        assertEquals(light, accentColor(IntArray(100) { 0xFF101010.toInt() }))
+        // One red point in a gray cover does not count.
+        assertEquals(light, accentColor(IntArray(1_000) { if (it == 0) 0xFFFF0000.toInt() else 0xFF808080.toInt() }))
+    }
 }

@@ -30,7 +30,12 @@ android {
         debug {
             // CI hands this APK to real TVs. Debuggable code and -O0 audio callbacks stutter there.
             // Pass -PtvplayairDebuggable to attach a debugger.
-            isDebuggable = providers.gradleProperty("tvplayairDebuggable").isPresent
+            val debuggable = providers.gradleProperty("tvplayairDebuggable").isPresent
+            isDebuggable = debuggable
+            // R8 makes Compose and ExoPlayer faster and leaves out the code that nobody calls.
+            isMinifyEnabled = !debuggable
+            isShrinkResources = !debuggable
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             externalNativeBuild {
                 cmake {
                     arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
@@ -61,6 +66,8 @@ android {
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.animation)
+    // Only for the progress indicators that TV Material does not have.
+    implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.tv.material)
     implementation(libs.oboe)
