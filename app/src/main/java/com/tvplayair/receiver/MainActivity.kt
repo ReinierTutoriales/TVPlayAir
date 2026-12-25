@@ -1,6 +1,7 @@
 package com.tvplayair.receiver
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
@@ -37,6 +39,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
+import com.tvplayair.receiver.diagnostics.lastReceiverExit
 import com.tvplayair.receiver.audio.AudioContinuityService
 import com.tvplayair.receiver.audio.OboeAudioConsumer
 import com.tvplayair.receiver.control.DacpCommand
@@ -103,6 +106,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingVideoSelect: Pair<Long, Long>? = null
     private val hidePlaybackControls = Runnable { dismissPlaybackControls() }
+    private val askForAccess = Runnable { requestNextAccess() }
     private val closeOverlayOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when {
@@ -136,7 +140,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             projectionHome = isProjectionHomeIntent(intent),
             autoStartReceiver = BootReceiver.isAutoStartEnabled(this),
             autoOpenVisual = getSharedPreferences("receiver_presentation", MODE_PRIVATE)
-                .getBoolean("auto_open_visual", false)
+                .getBoolean("auto_open_visual", true)
         )
         updateScreenWake()
 
@@ -174,6 +178,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         onToggleHevc = ::toggleHevcSetting,
                         onToggleAutoOpenVisual = ::toggleAutoOpenVisual,
                         onManageNotifications = ::manageNotifications,
+                        onRequestBackgroundAccess = ::requestBackgroundAccess,
                         onToggleAutoStartReceiver = ::toggleAutoStartReceiver,
                         onAdjustAudioOffset = ::adjustAudioOffset,
                         onAudioCommand = { command -> sendAudioCommand(command, audioGeneration) },
@@ -428,9 +433,13 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         super.onStart()
         if (audioHandedOff) {
             audioHandedOff = false
-            if (AudioContinuityService.claim() != null) {
+            val claimed = AudioContinuityService.claim()
+            if (claimed?.first === sessionConnection) {
                 sessionConnection.replaceListener(sessionListener, replay = true)
             } else {
+                // Later music can play without this screen on a connection of its own.
+                claimed?.second?.stop()
+                claimed?.first?.close()
                 // The service closes the connection when the music ends in the background.
                 reopenSessionConnection()
             }
@@ -450,6 +459,14 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     override fun onResume() {
         super.onResume()
         refreshAccessStatus()
+        // The receiver starts after the first frame. A question on top of it must not delay that.
+        mainHandler.removeCallbacks(askForAccess)
+        mainHandler.postDelayed(askForAccess, 1_500L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(askForAccess)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -595,7 +612,12 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     }
 
     private fun sendAudioCommand(command: DacpCommand, generation: Int?) {
-        if (generation == null || !overlayState.canSendAudioControl(generation)) return
+        if (generation == null || !overlayState.canSendAudioControl(generation)) {
+            if (!overlayState.showingAudio && !overlayState.showingMirrorControls) return
+            Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
+            if (generation == null || !overlayState.ownsAudioControl(generation)) return
+        }
+        // Without an endpoint the receiver looks for the remote control again.
         sessionConnection.sendDacpCommand(generation, command.wirePath)
         if (overlayState.showingMirrorControls) refreshPlaybackControlsTimeout()
     }
@@ -706,18 +728,61 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             setAutoOpenVisual(!overlayState.autoOpenVisual)
             return
         }
-        runCatching {
-            overlaySettings.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }.onFailure {
+        if (!openOverlayAccess()) {
             Toast.makeText(this, R.string.receiver_overlay_settings_unavailable, Toast.LENGTH_LONG).show()
         }
     }
+
+    /** Android can then restart the receiver in the background and does not close it to save energy. */
+    private fun requestBackgroundAccess() {
+        refreshAccessStatus()
+        if (overlayState.backgroundAccessGranted) return
+        if (!openBackgroundAccess()) {
+            Toast.makeText(this, R.string.receiver_background_settings_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // The receiver is a server on the local network that must answer at any time.
+    @SuppressLint("BatteryLife")
+    private fun openBackgroundAccess(): Boolean =
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+        }.recoverCatching {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }.isSuccess
+
+    /** Asks once for each access that the receiver needs to work and open without this screen. */
+    private fun requestNextAccess() {
+        if (!overlayState.showStandby || overlayState.showingAudio) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        fun firstRequest(key: String): Boolean {
+            if (prefs.getBoolean(key, false)) return false
+            prefs.edit().putBoolean(key, true).apply()
+            return true
+        }
+        // Returning from one question resumes this screen, which asks the next one.
+        if (!overlayState.backgroundAccessGranted && firstRequest("background_access_requested") &&
+            openBackgroundAccess()
+        ) return
+        if (!overlayState.overlayAccessGranted && firstRequest("overlay_access_requested") && openOverlayAccess()) {
+            Toast.makeText(this, R.string.receiver_overlay_request, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openOverlayAccess(): Boolean = runCatching {
+        overlaySettings.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+    }.isSuccess
 
     private fun refreshAccessStatus() {
         val manager = getSystemService(NotificationManager::class.java)
         val receiverChannel = manager?.getNotificationChannel(SessionService.RECEIVER_CHANNEL_ID)
         overlayState = overlayState.copy(
             overlayAccessGranted = Settings.canDrawOverlays(this),
+            lastReceiverExit = lastReceiverExit(this),
+            backgroundAccessGranted = getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(packageName) == true,
             notificationsEnabled = manager?.areNotificationsEnabled() == true &&
                 receiverChannel?.importance != NotificationManager.IMPORTANCE_NONE
         )

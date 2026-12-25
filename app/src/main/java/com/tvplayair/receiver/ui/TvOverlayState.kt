@@ -16,6 +16,8 @@ data class TvOverlayState(
     val autoOpenVisual: Boolean = false,
     val overlayAccessGranted: Boolean = false,
     val notificationsEnabled: Boolean = false,
+    val backgroundAccessGranted: Boolean = false,
+    val lastReceiverExit: String? = null,
     val autoStartReceiver: Boolean = true,
     val audioOffsetMs: Int = 0,
     val presentationState: PresentationState = PresentationState.IDLE,
@@ -111,9 +113,12 @@ data class TvOverlayState(
         )
     }
 
-    fun canSendAudioControl(generation: Int): Boolean =
-        audioGeneration == generation && audioControlsAvailable &&
+    /** The buttons stay visible while the TV looks for the remote control of the sender. */
+    fun ownsAudioControl(generation: Int): Boolean =
+        audioGeneration == generation &&
             (showStandby || presentationState == PresentationState.MIRROR_ACTIVE)
+
+    fun canSendAudioControl(generation: Int): Boolean = audioControlsAvailable && ownsAudioControl(generation)
 
     fun withAudioStreamStarted(generation: Int): TvOverlayState = copy(
         audioGeneration = generation,

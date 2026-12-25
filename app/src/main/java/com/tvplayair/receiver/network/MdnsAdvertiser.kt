@@ -110,7 +110,7 @@ object MdnsTxtRecords {
 
 /**
  * Publishes _airplay._tcp (7000) and _raop._tcp (5000) via Android NsdManager
- * and holds WIFI_MODE_FULL_LOW_LATENCY + MulticastLock inside the :session process.
+ * and holds Wi-Fi and multicast locks inside the :session process.
  */
 class MdnsAdvertiser(
     context: Context,
@@ -119,6 +119,7 @@ class MdnsAdvertiser(
     companion object {
         private const val TAG = "MdnsAdvertiser"
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
+        private const val SLOW_RETRY_MS = 30_000L
     }
 
     private val appContext = context.applicationContext
@@ -127,7 +128,7 @@ class MdnsAdvertiser(
     private val connectivityManager: ConnectivityManager? =
         appContext.getSystemService(ConnectivityManager::class.java)
 
-    private var wifiLock: WifiManager.WifiLock? = null
+    private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
     private var multicastLock: WifiManager.MulticastLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private val advertisements = mutableMapOf<String, Advertisement>()
@@ -153,9 +154,15 @@ class MdnsAdvertiser(
         releaseLocks()
     }
 
-    private fun reregisterOnNetworkChange() {
+    /** Announces the receiver again. Open sessions are not affected. */
+    @Synchronized
+    fun refresh() {
+        if (activeNetwork != null) reregister("screen on")
+    }
+
+    private fun reregister(reason: String) {
         val config = activeConfig ?: return
-        Log.i(TAG, "Network changed; re-registering AirPlay and RAOP mDNS advertisements")
+        Log.i(TAG, "Announcing AirPlay and RAOP again: $reason")
         unregisterAdvertisements()
         registerAdvertisements(config)
     }
@@ -198,7 +205,7 @@ class MdnsAdvertiser(
                         "route=network event=default_available handle=${network.networkHandle}")
                     if (activeNetwork == network) return
                     activeNetwork = network
-                    reregisterOnNetworkChange()
+                    reregister("network change")
                 }
             }
 
@@ -274,7 +281,7 @@ class MdnsAdvertiser(
 
         fun register() {
             val info = NsdServiceInfo().apply {
-                this.serviceName = this@Advertisement.serviceName(failures)
+                this.serviceName = this@Advertisement.serviceName(minOf(failures, retryDelaysMs.size))
                 this.serviceType = this@Advertisement.serviceType
                 this.port = this@Advertisement.port
                 txt.forEach { (key, value) -> setAttribute(key, value) }
@@ -297,7 +304,14 @@ class MdnsAdvertiser(
                     }
                 }
 
-                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                    synchronized(this@MdnsAdvertiser) {
+                        // stop() clears the listener first, so this removal was not requested.
+                        if (listener !== this) return
+                        Log.w(TAG, "The system removed $serviceType")
+                        scheduleRetry()
+                    }
+                }
 
                 override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                     Log.w(TAG, "Failed to unregister $serviceType (code=$errorCode)")
@@ -316,11 +330,10 @@ class MdnsAdvertiser(
             listener = null
             val delayMs = retryDelaysMs.getOrNull(failures++)
             if (delayMs == null) {
-                Log.e(TAG, "Registration retries exhausted for $serviceType")
+                Log.e(TAG, "$serviceType is not registered yet; retrying slowly")
                 if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.UNAVAILABLE)
-                return
             }
-            handler.postDelayed(retry, delayMs)
+            handler.postDelayed(retry, delayMs ?: SLOW_RETRY_MS)
         }
 
         fun stop() {
@@ -333,15 +346,17 @@ class MdnsAdvertiser(
 
     private fun acquireLocks() {
         val wifi = wifiManager ?: return
-        runCatching {
-            wifiLock = wifi.createWifiLock(
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                "TVPlayAir:LowLatencySession"
-            ).apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-        }.onFailure { Log.w(TAG, "Could not acquire low-latency WifiLock", it) }
+        // The low-latency mode only works while the app is on screen. The high-performance mode keeps
+        // Wi-Fi awake with the app minimized. Android 14 can replace it with the low-latency mode.
+        @Suppress("DEPRECATION")
+        for (mode in intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)) {
+            runCatching {
+                wifiLocks += wifi.createWifiLock(mode, "TVPlayAir:Session$mode").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.onFailure { Log.w(TAG, "Could not acquire WifiLock mode=$mode", it) }
+        }
 
         runCatching {
             multicastLock = wifi.createMulticastLock("TVPlayAir:Mdns").apply {
@@ -352,10 +367,8 @@ class MdnsAdvertiser(
     }
 
     private fun releaseLocks() {
-        runCatching {
-            if (wifiLock?.isHeld == true) wifiLock?.release()
-        }
-        wifiLock = null
+        wifiLocks.forEach { lock -> runCatching { if (lock.isHeld) lock.release() } }
+        wifiLocks.clear()
         runCatching {
             if (multicastLock?.isHeld == true) multicastLock?.release()
         }

@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
         internal fun setAutoStartEnabled(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(AUTO_START, enabled).apply()
+            if (enabled) ReceiverWatchdog.schedule(context) else ReceiverWatchdog.cancel(context)
         }
 
         internal fun shouldStartReceiver(action: String?, enabled: Boolean): Boolean =

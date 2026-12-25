@@ -246,7 +246,7 @@ internal class RaopRtspServer(
                 if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
                     synchronized(nowPlaying) {
                         if (mirrorReceiver?.allowsAudio(source) != false) {
-                            listener.onClientConnected(userAgent, dacpId, activeRemote)
+                            listener.onClientConnected(userAgent, dacpId, activeRemote, socket.inetAddress)
                         }
                     }
                 }
@@ -414,7 +414,7 @@ internal class RaopRtspServer(
                 }
             }
             "RECORD" -> {
-                remoteFor(request)?.let { nowPlaying.updateRemote(source, it) }
+                remoteFor(request, peer)?.let { nowPlaying.updateRemote(source, it) }
                 val initialSeq = RaopMetadataParser.sequenceNumber(request.header("rtp-info"))
                 nowPlaying.withOwner(source) {
                     audioReceiver.onRecord(source, initialSeq)
@@ -448,7 +448,7 @@ internal class RaopRtspServer(
                 val timestamp = RaopMetadataParser.timestamp(request.header("rtp-info"))
                 when (request.header("content-type")?.substringBefore(';')?.trim()?.lowercase(Locale.US)) {
                     "application/x-dmap-tagged" -> RaopMetadataParser.track(request.body)?.let {
-                        nowPlaying.track(source, timestamp, it, remoteFor(request))
+                        nowPlaying.track(source, timestamp, it, remoteFor(request, peer))
                     }
                     "image/jpeg", "image/png" -> {
                         val rawArtwork = request.body.copyOf()
@@ -537,7 +537,7 @@ internal class RaopRtspServer(
         }
         Log.i(TAG, "RAOP UDP ready generation=$generation audio=${audioReceiver.localAudioPort} " +
             "control=${audioReceiver.localControlPort}")
-        nowPlaying.activate(source, remoteFor(request)) {
+        nowPlaying.activate(source, remoteFor(request, peer)) {
             listener.onAudioStreamStarted(generation)
         }
         return true
@@ -579,10 +579,10 @@ internal class RaopRtspServer(
         }
     }
 
-    private fun remoteFor(request: RtspRequest): RaopRemote? {
+    private fun remoteFor(request: RtspRequest, peer: InetAddress?): RaopRemote? {
         val id = request.header("dacp-id")?.takeIf(String::isNotBlank) ?: return null
         val token = request.header("active-remote")?.takeIf(String::isNotBlank) ?: return null
-        return RaopRemote(id, token)
+        return RaopRemote(id, token, peer)
     }
 
     private fun handleBinaryPlistSetup(

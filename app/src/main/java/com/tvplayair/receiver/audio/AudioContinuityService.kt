@@ -8,7 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import com.tvplayair.receiver.MainActivity
 import com.tvplayair.receiver.R
@@ -17,13 +20,16 @@ import com.tvplayair.receiver.session.SessionEventListener
 
 /**
  * Keeps the RAOP consumer and its mapped IPC connection alive when the TV Activity
- * leaves the foreground. This service runs in the presentation process because
- * the native consumer mapping is process-local.
+ * leaves the foreground, and plays audio that arrives while there is no Activity.
+ * This service runs in the presentation process because the native consumer mapping
+ * is process-local. The receiver binds to it so that Android does not freeze the process.
  */
 class AudioContinuityService : Service() {
     private var ownsHandoff = false
     private var ownedHandoffId = 0L
     private var inForeground = false
+    private val binder = Binder()
+    private val handler = Handler(Looper.getMainLooper())
 
     private val listener = object : SessionEventListener {
         override fun onSharedMemoryReady(generationId: Int, activeDirectPlaybackId: Long) {
@@ -33,6 +39,14 @@ class AudioContinuityService : Service() {
             if (activeGeneration != null && activeDirectPlaybackId == 0L) {
                 consumer?.start(activeGeneration)
             }
+            // The audio can end before this connection opens. Do not keep it for nothing.
+            handler.postDelayed({
+                if (ownsCurrentHandoff() && audioGeneration == null) {
+                    endHandoff()
+                    leaveForeground()
+                    stopSelf()
+                }
+            }, 3_000L)
         }
 
         override fun onAudioStreamStarted(generationId: Int) {
@@ -45,8 +59,8 @@ class AudioContinuityService : Service() {
         override fun onAudioStreamStopped(generationId: Int) {
             if (!ownsHandoff) return
             if (generationId != 0 && audioGeneration != null && audioGeneration != generationId) return
-            audioGeneration = null
-            consumer?.stop()
+            endHandoff()
+            leaveForeground()
             stopSelf()
         }
 
@@ -67,11 +81,22 @@ class AudioContinuityService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Android kills the app if a service started with startForegroundService() stops
         // before calling startForeground(), even when the handoff is already obsolete.
-        promoteToForeground()
+        // The binding from the receiver keeps the process active if Android denies this.
+        runCatching { promoteToForeground() }
+            .onFailure { Log.w(TAG, "Background audio runs without its own foreground service", it) }
+        if (intent?.action == ACTION_PLAY_WITHOUT_SCREEN) {
+            openWithoutScreen()
+            if (!ownsCurrentHandoff()) {
+                leaveForeground()
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
         val requestedHandoffId = intent?.getLongExtra(EXTRA_HANDOFF_ID, 0L) ?: 0L
         if (intent?.action != ACTION_HOST || requestedHandoffId == 0L ||
             requestedHandoffId != handoffId || connection == null || consumer == null
         ) {
+            if (!ownsCurrentHandoff()) leaveForeground()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -79,6 +104,25 @@ class AudioContinuityService : Service() {
         ownsHandoff = true
         connection?.replaceListener(listener, replay = true)
         return START_NOT_STICKY
+    }
+
+    private fun openWithoutScreen() {
+        // Two connections in one process would replace each other's media buffers.
+        if (ownsCurrentHandoff() || connection != null || SessionConnection.openConnections > 0) return
+        val session = SessionConnection(applicationContext, listener)
+        handoffId++
+        connection = session
+        consumer = OboeAudioConsumer(applicationContext)
+        audioGeneration = null
+        ownedHandoffId = handoffId
+        ownsHandoff = true
+        session.connect()
+    }
+
+    private fun leaveForeground() {
+        if (!inForeground) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        inForeground = false
     }
 
     private fun promoteToForeground() {
@@ -103,11 +147,16 @@ class AudioContinuityService : Service() {
         inForeground = true
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
-        ownsHandoff = false
         if (running === this) running = null
+        endHandoff()
+        super.onDestroy()
+    }
+
+    private fun endHandoff() {
+        ownsHandoff = false
         // Activity reclaim removes ownership first; otherwise tear down resources.
         // A reclaimed or superseded handoff belongs to the Activity/new service.
         if (ownedHandoffId != 0L && ownedHandoffId == handoffId) {
@@ -118,10 +167,11 @@ class AudioContinuityService : Service() {
             audioGeneration = null
             handoffId++
         }
-        super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "AudioContinuityService"
+        private const val ACTION_PLAY_WITHOUT_SCREEN = "com.tvplayair.receiver.PLAY_WITHOUT_SCREEN"
         private const val ACTION_HOST = "com.tvplayair.receiver.HOST_RAOP_AUDIO"
         private const val EXTRA_HANDOFF_ID = "handoff_id"
         private var running: AudioContinuityService? = null
@@ -129,6 +179,15 @@ class AudioContinuityService : Service() {
         private var consumer: OboeAudioConsumer? = null
         private var audioGeneration: Int? = null
         private var handoffId = 0L
+
+        /** Call from the receiver process, which runs a foreground service. */
+        fun playWithoutScreen(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, AudioContinuityService::class.java).setAction(ACTION_PLAY_WITHOUT_SCREEN)
+                )
+            }.onFailure { Log.w(TAG, "Unable to play audio without the screen", it) }
+        }
 
         fun retain(context: Context, session: SessionConnection, audio: OboeAudioConsumer, generation: Int?): Boolean {
             if (generation == null) return false
@@ -146,7 +205,7 @@ class AudioContinuityService : Service() {
                 )
                 true
             }.getOrElse {
-                Log.w("AudioContinuityService", "Background audio handoff denied", it)
+                Log.w(TAG, "Background audio handoff denied", it)
                 handoffId++
                 connection = null
                 consumer = null
@@ -161,7 +220,10 @@ class AudioContinuityService : Service() {
             handoffId++
             running?.ownsHandoff = false
             // Before startForeground(), leave the stop to the pending onStartCommand().
-            running?.takeIf { it.inForeground }?.stopSelf()
+            running?.takeIf { it.inForeground }?.run {
+                leaveForeground()
+                stopSelf()
+            }
             connection = null
             consumer = null
             audioGeneration = null

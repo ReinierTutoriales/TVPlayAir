@@ -38,6 +38,16 @@ class SessionConnection(
     context: Context,
     private var listener: SessionEventListener = object : SessionEventListener {}
 ) {
+    companion object {
+        /** Connections of this process. The native media buffers admit only one at a time. */
+        internal var openConnections = 0
+            private set
+    }
+
+    init {
+        openConnections++
+    }
+
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private var service: ITvPlaySession? = null
@@ -191,7 +201,7 @@ class SessionConnection(
                 service?.registerCallback(callback)
                 service?.setAutoOpenVisual(
                     appContext.getSharedPreferences("receiver_presentation", Context.MODE_PRIVATE)
-                        .getBoolean("auto_open_visual", false)
+                        .getBoolean("auto_open_visual", true)
                 )
                 service?.setProjectionVisible(projectionVisible)
                 service?.let { advertisingSettings?.sendTo(it) }
@@ -346,6 +356,7 @@ class SessionConnection(
     fun close() {
         if (closed) return
         closed = true
+        openConnections--
         bindingEpoch++
         handler.removeCallbacks(reconnect)
         detach()

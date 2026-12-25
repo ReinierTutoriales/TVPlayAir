@@ -86,6 +86,53 @@ jobs:
       - name: Report resolved Android runtime dependencies
         run: ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath
 
+  background-availability:
+    needs: verify-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 34]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: ""
+      - name: Download the APK
+        uses: actions/download-artifact@v7.0.0
+        with:
+          name: tvplayair-debug-apk
+      - name: Start an Android TV emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          image="system-images;android-${{ matrix.api }};android-tv;x86"
+          sdkmanager --install "platform-tools" "emulator" "$image" > /dev/null
+          echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p
+          # The emulator only trusts an adb key that exists before it boots.
+          mkdir -p ~/.android
+          test -f ~/.android/adbkey || adb keygen ~/.android/adbkey
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 2048 > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || {
+            tail -50 emulator.log
+            exit 1
+          }
+      - name: Check that the receiver stays available without its screen
+        run: bash scripts/check_background_availability.sh app-debug.apk
+      - name: Upload the music screens
+        if: always()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: music-screens-api-${{ matrix.api }}
+          path: "*.png"
+          if-no-files-found: ignore
+
   verify-windows-installer:
     runs-on: windows-2025
     timeout-minutes: 5

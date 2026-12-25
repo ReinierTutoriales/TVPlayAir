@@ -5,8 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.IBinder
@@ -16,6 +20,7 @@ import android.provider.Settings
 import android.util.Log
 import com.tvplayair.receiver.MainActivity
 import com.tvplayair.receiver.R
+import com.tvplayair.receiver.audio.AudioContinuityService
 import com.tvplayair.receiver.control.DacpController
 import com.tvplayair.receiver.control.DacpRequestBuilder
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
@@ -29,6 +34,7 @@ import com.tvplayair.receiver.network.ReceiverVideoSettings
 import com.tvplayair.receiver.video.DirectPlaybackStart
 import com.tvplayair.receiver.video.NO_DIRECT_CHECKPOINT_MS
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
+import java.net.InetAddress
 
 class SessionService : Service() {
     companion object {
@@ -36,6 +42,7 @@ class SessionService : Service() {
         internal const val RECEIVER_CHANNEL_ID = "tvplayair_session"
         private const val NOTIFICATION_ID = 1001
         private val endpointRetryDelaysMs = longArrayOf(500, 1_500, 4_000)
+        private const val SLOW_RETRY_MS = 30_000L
 
         fun startInBackground(context: Context) {
             val appContext = context.applicationContext
@@ -103,6 +110,21 @@ class SessionService : Service() {
     }
     private var endpointFailures = 0
 
+    // Android can deny foreground promotion when it restarts this service in the background.
+    private val retryForeground = Runnable { ensureForeground() }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Some TVs drop their mDNS records in standby without reporting a network change.
+            mdnsAdvertiser.refresh()
+        }
+    }
+
+    // Android freezes a process without visible UI. While this foreground service is bound to it,
+    // the process that plays the media keeps receiving events with the app minimized.
+    private var playerProcess: ServiceConnection? = null
+    private var callbackDeath: IBinder.DeathRecipient? = null
+
     private val protocolListener = object : AirPlayProtocolListener {
         override fun onVideoConfigChanged(
             mimeType: String,
@@ -156,10 +178,12 @@ class SessionService : Service() {
             }
         }
 
-        override fun onClientConnected(clientName: String, dacpId: String, activeRemote: String) {
+        override fun onClientConnected(
+            clientName: String, dacpId: String, activeRemote: String, address: InetAddress?
+        ) {
             synchronized(callbackLock) {
                 if (latestNowPlaying?.remote == null) {
-                    dacpController.onClientConnected(dacpId, activeRemote)
+                    dacpController.onClientConnected(dacpId, activeRemote, address)
                     runCatching { callback?.onClientConnected(clientName, dacpId, activeRemote) }
                 }
             }
@@ -184,7 +208,7 @@ class SessionService : Service() {
                     if (remote == null || DacpRequestBuilder.expectedServiceName(remote.dacpId) == null) {
                         dacpController.onClientDisconnected()
                     } else {
-                        dacpController.onClientConnected(remote.dacpId, remote.activeRemote)
+                        dacpController.onClientConnected(remote.dacpId, remote.activeRemote, remote.address)
                     }
                 }
                 latestNowPlaying = metadata
@@ -216,11 +240,17 @@ class SessionService : Service() {
         override fun onAudioStreamStarted(generationId: Int) {
             synchronized(callbackLock) {
                 if (activeAudioGeneration == generationId) return
+                val isNewSession = activeAudioGeneration == null
                 activeAudioGeneration = generationId
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generationId event=active")
-                if (!audioSuperseded) runCatching { callback?.onAudioStreamStarted(generationId) }
+                if (!audioSuperseded) {
+                    val target = callback
+                    if (target == null) playAudioWithoutScreen()
+                    else runCatching { target.onAudioStreamStarted(generationId) }
+                    // A renegotiation of open music must not bring back a screen that the person left.
+                    if (isNewSession) requestProjection()
+                }
             }
-            // Audio-only sessions must never steal focus from the current TV app.
         }
 
         override fun onAudioTakeover() {
@@ -229,6 +259,8 @@ class SessionService : Service() {
                 audioSuperseded = false
                 val generation = activeAudioGeneration ?: return
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generation event=takeover")
+                if (callback == null) playAudioWithoutScreen()
+                requestProjection()
                 callback?.let { target ->
                     runCatching { target.onAudioStreamStarted(generation) }
                     sendNowPlaying(target, latestNowPlaying, generation)
@@ -266,7 +298,9 @@ class SessionService : Service() {
                         runCatching { cb.onSessionUnavailable() }
                         return
                     }
+                    releasePlayer()
                     callback = cb
+                    holdPlayer(cb)
                 }
                 runCatching { cb.onReceiverAvailability(receiverAvailability.ordinal) }
                 presentedAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
@@ -283,10 +317,7 @@ class SessionService : Service() {
 
         override fun unregisterCallback(cb: ITvPlayCallback) {
             synchronized(callbackLock) {
-                if (callback?.asBinder() == cb.asBinder()) {
-                    callback = null
-                    projectionVisible = false
-                }
+                if (callback?.asBinder() == cb.asBinder()) releasePlayer()
             }
         }
 
@@ -392,7 +423,7 @@ class SessionService : Service() {
     override fun onCreate() {
         super.onCreate()
         autoOpenVisual = getSharedPreferences("receiver_presentation", MODE_PRIVATE)
-            .getBoolean("auto_open_visual", false)
+            .getBoolean("auto_open_visual", true)
         val identity = ReceiverIdentityStore(this).loadOrCreate()
         ed25519PrivateKey = identity.ed25519PrivateKey
         val videoSettings = ReceiverVideoSettings.read(this)
@@ -414,16 +445,60 @@ class SessionService : Service() {
             }
         }
         protocolEngine = AirPlayDirectHttpServer(protocolListener)
+        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON))
+        if (BootReceiver.isAutoStartEnabled(this)) ReceiverWatchdog.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!promoteToForeground()) {
-            publishReceiverAvailability(ReceiverAvailability.UNAVAILABLE)
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
+        // Without foreground priority the receiver still works for as long as Android keeps it.
+        ensureForeground()
         startAirPlaySession()
         return START_STICKY
+    }
+
+    private fun ensureForeground() {
+        mainHandler.removeCallbacks(retryForeground)
+        if (!promoteToForeground()) mainHandler.postDelayed(retryForeground, SLOW_RETRY_MS)
+    }
+
+    /** Call with [callbackLock] held. */
+    private fun holdPlayer(target: ITvPlayCallback) {
+        val death = IBinder.DeathRecipient {
+            synchronized(callbackLock) {
+                if (callback?.asBinder() != target.asBinder()) return@DeathRecipient
+                releasePlayer()
+                if (presentedAudioGeneration != null) playAudioWithoutScreen()
+            }
+        }
+        runCatching { target.asBinder().linkToDeath(death, 0) }.onSuccess { callbackDeath = death }
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+            override fun onServiceDisconnected(name: ComponentName?) = Unit
+        }
+        playerProcess = connection
+        val bound = runCatching {
+            bindService(
+                Intent(this, AudioContinuityService::class.java), connection,
+                Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
+            )
+        }.getOrDefault(false)
+        if (!bound) Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to keep the player process active")
+    }
+
+    /** Call with [callbackLock] held. */
+    private fun releasePlayer() {
+        val previous = callback
+        callback = null
+        projectionVisible = false
+        callbackDeath?.let { death -> runCatching { previous?.asBinder()?.unlinkToDeath(death, 0) } }
+        callbackDeath = null
+        playerProcess?.let { runCatching { unbindService(it) } }
+        playerProcess = null
+    }
+
+    private fun playAudioWithoutScreen() {
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop event=play_without_screen")
+        AudioContinuityService.playWithoutScreen(this)
     }
 
     private fun publishReceiverAvailability(availability: ReceiverAvailability) {
@@ -567,12 +642,10 @@ class SessionService : Service() {
 
         val delayMs = endpointRetryDelaysMs.getOrNull(endpointFailures++)
         if (delayMs == null) {
-            endpointFailures = 0
-            Log.e(TAG, "AirPlay endpoint startup retries exhausted")
+            Log.e(TAG, "AirPlay endpoints are not available yet; retrying slowly")
             publishReceiverAvailability(ReceiverAvailability.UNAVAILABLE)
-            return
         }
-        endpointRetryPending = mainHandler.postDelayed(retryAirPlayEndpoints, delayMs)
+        endpointRetryPending = mainHandler.postDelayed(retryAirPlayEndpoints, delayMs ?: SLOW_RETRY_MS)
     }
 
     private fun startAirPlayEndpoints(): Boolean {
@@ -616,9 +689,11 @@ class SessionService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(retryForeground)
+        runCatching { unregisterReceiver(screenReceiver) }
         stopAirPlaySession()
         dacpController.release()
-        callback = null
+        synchronized(callbackLock) { releasePlayer() }
         videoFd?.close()
         audioFd?.close()
         NativeSharedMemory.nativeDestroyProducerBuffers()

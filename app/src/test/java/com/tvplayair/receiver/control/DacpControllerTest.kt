@@ -3,7 +3,6 @@ package com.tvplayair.receiver.control
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.net.InetAddress
@@ -31,28 +30,17 @@ class DacpControllerTest {
     }
 
     @Test
-    fun buildsValidDacpHttpRequestWithActiveRemoteHeader() {
-        val req = DacpRequestBuilder.buildRequest(
-            host = "192.168.1.42",
-            port = 51234,
-            activeRemote = "987654321",
-            command = DacpCommand.PLAY_PAUSE
-        )
-        assertNotNull(req)
-        assertEquals("http://192.168.1.42:51234/ctrl-int/1/playpause", req!!.url)
-        assertEquals("987654321", req.activeRemoteHeader)
+    fun buildsTheRequestWithTheActiveRemoteHeader() {
+        val request = DacpRequestBuilder.buildRequest("192.168.1.42", 51234, "987654321", DacpCommand.NEXT)!!
+        assertTrue(request.startsWith("GET /ctrl-int/1/nextitem HTTP/1.1\r\nHost: 192.168.1.42:51234\r\n"))
+        assertTrue(request.contains("\r\nActive-Remote: 987654321\r\n"))
+        assertTrue(request.endsWith("\r\n\r\n"))
     }
 
     @Test
-    fun wrapsIpv6HostAndRejectsInvalidInputs() {
-        val ipv6 = DacpRequestBuilder.buildRequest(
-            host = "fe80::1",
-            port = 3689,
-            activeRemote = "12345",
-            command = DacpCommand.NEXT
-        )
-        assertNotNull(ipv6)
-        assertEquals("http://[fe80::1]:3689/ctrl-int/1/nextitem", ipv6!!.url)
+    fun writesIpv6HostsWithoutTheirScopeAndRejectsInvalidInputs() {
+        val ipv6 = DacpRequestBuilder.buildRequest("fe80::1%wlan0", 3689, "12345", DacpCommand.PREVIOUS)!!
+        assertTrue(ipv6.contains("Host: [fe80::1]:3689\r\n"))
 
         assertNull(DacpRequestBuilder.buildRequest("", 3689, "123", DacpCommand.PLAY))
         assertNull(DacpRequestBuilder.buildRequest("192.168.1.2", 0, "123", DacpCommand.PLAY))
@@ -60,7 +48,7 @@ class DacpControllerTest {
     }
 
     @Test
-    fun prefersAnAddressThatWorksInAnHttpUrl() {
+    fun prefersAnAddressThatNeedsNoScope() {
         val linkLocal = InetAddress.getByName("fe80::1")
         val global = InetAddress.getByName("2001:db8::5")
         val ipv4 = InetAddress.getByName("192.168.1.42")

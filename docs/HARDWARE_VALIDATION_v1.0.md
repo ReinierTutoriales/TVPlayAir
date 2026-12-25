@@ -39,3 +39,6 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **22. End of video** | When a video ends, TVPlayAir shows the standby screen, not the earlier song | `PENDING` | |
 | **23. Covers across apps** | Switching between two music apps and a web page shows each item's own cover and title, sharp on the TV, never the previous one | `PENDING` | |
 | **24. Music progress** | The line follows the phone after play, pause, seek and track change | `PENDING` | |
+| **25. Minimized receiver** | Press Home and wait 10 minutes: the iPhone still lists the TV, and music plays without opening TVPlayAir | `PENDING` | v0.1.0 failed here on the owner's TV: the receiver disappeared from AirPlay |
+| **26. Previous and next** | The music screen always shows both buttons, and they change the track on the iPhone | `PENDING` | v0.1.0 failed here on the owner's TV: the buttons were missing |
+| **27. TV restart** | After a restart, the iPhone lists the TV without opening TVPlayAir | `PENDING` | |
