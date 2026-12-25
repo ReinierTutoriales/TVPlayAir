@@ -172,8 +172,6 @@ publica dimensiones de pantalla, periodo de refresco en segundos y 'maxFPS',
 y el bit 42 ScreenMultiCodec coincide con mDNS. La oferta solicita un perfil al
 emisor. El receptor conserva las dimensiones y el formato recibidos para
 seleccionar MediaCodec, incluso si difieren del anuncio.
-[UxPlay, opciones de mirroring](https://github.com/FDH2/UxPlay#usage) ·
-[RPiPlay, respuesta /info](https://github.com/FD-/RPiPlay/blob/master/lib/raop_handlers.h#L119) ·
 [Android VideoCapabilities](https://developer.android.com/reference/android/media/MediaCodecInfo.VideoCapabilities)
 
 Queda pendiente repetir con iPhone y Realtek el caso 1320 × 2868, rotar la
@@ -231,4 +229,3 @@ no suma al contador de falta de muestras. Oboe conserva su configuración
 de salida. Esta reserva trata variaciones cortas de llegada. La deriva
 prolongada requiere medir los relojes y el nivel del búfer durante la
 prueba física.
-[Referencia sobre búfer y sincronización de Shairport Sync](https://github.com/mikebrady/shairport-sync/blob/master/TROUBLESHOOTING.md)

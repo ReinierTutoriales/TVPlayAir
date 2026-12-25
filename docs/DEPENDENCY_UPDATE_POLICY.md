@@ -45,8 +45,6 @@ Excepciones, por revisar en la próxima actualización:
 | Media3 `main`, posterior a 1.12.0 | Directos HLS con discontinuidades; fallo al liberar `MediaCodec` en API 30 a 32; fuga de memoria en Fire TV Stick 4K | Sin versión publicada. Vigilar |
 | [Oboe `main`](https://github.com/google/oboe) | Después de 1.11.2 solo cambian OboeTester y los ejemplos | Ya incluido |
 | TV Material | No hay versión posterior a 1.1.0 | Ya incluido |
-| [Shairport Sync `development`](https://github.com/mikebrady/shairport-sync/blob/development/RELEASENOTES-DEVELOPMENT.md) | Un límite de tiempo estricto en el canal de eventos cortaba sesiones sin aviso; una sesión nueva solo reemplaza a otra cuando negocia audio | TVPlayAir ya sigue ambas reglas. Se añade su control de los parámetros de audio de `SETUP` |
-| [UxPlay `master`](https://github.com/FDH2/UxPlay) | FairPlay v2, que usa Música en macOS | TVPlayAir no lo admite. No afecta al iPhone. Requiere trabajo propio |
 
 No se revisaron las ramas de desarrollo de Kotlin, AGP, Gradle, Compose ni BouncyCastle.
 

@@ -513,8 +513,9 @@ internal class RaopRtspServer(
 
     private fun stopAudioForOwner(source: AirPlayConnectionCrypto) {
         nowPlaying.withOwner(source) {
-            nowPlaying.clear(source)
+            // The screen keeps the last song for a moment, so it must know first that the stream ended.
             stopAudioStream()
+            nowPlaying.clear(source)
         }
     }
 

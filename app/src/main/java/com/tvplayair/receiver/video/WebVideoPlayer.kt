@@ -104,6 +104,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     private val recovery = DirectPlaybackRecovery()
     var endedWithError = false
         private set
+    val endedNaturally: Boolean get() = player?.playbackState == Player.STATE_ENDED
 
     private fun playbackIdFor(eventTime: AnalyticsListener.EventTime): Long? {
         val id = playbackId ?: return null
@@ -323,11 +324,11 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         val lowRam = appContext.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
         val buffer = DefaultLoadControl.Builder()
         if (lowRam) {
-            buffer.setBufferDurationsMsForStreaming(8_000, 16_000, 1_500, 2_500)
+            buffer.setBufferDurationsMsForStreaming(8_000, 16_000, 700, 2_000)
                 .setTargetBufferBytes(24 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholdsForStreaming(false)
         } else {
-            buffer.setBufferDurationsMsForStreaming(15_000, 30_000, 1_500, 3_000)
+            buffer.setBufferDurationsMsForStreaming(15_000, 30_000, 700, 2_000)
         }
 
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)

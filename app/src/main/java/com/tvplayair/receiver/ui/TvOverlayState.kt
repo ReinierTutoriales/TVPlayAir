@@ -9,6 +9,11 @@ import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
 
+/** What stays on screen for a moment after a playback ends, because the next one often follows. */
+enum class PlaybackHold { VIDEO, AUDIO }
+
+internal const val PLAYBACK_HOLD_MS = 8_000L
+
 data class TvOverlayState(
     val visible: Boolean = false,
     val resolutionPreset: ResolutionPreset = ResolutionPreset.UHD_4K,
@@ -32,6 +37,7 @@ data class TvOverlayState(
     val directAudio: DirectPlaybackTelemetry? = null,
     val mirrorControlsVisible: Boolean = false,
     val videoControls: DirectPlaybackTelemetry? = null,
+    val hold: PlaybackHold? = null,
     private val directBuffering: Boolean = false,
     private val awaitingAudioPresentation: Boolean = false,
     private val pendingNowPlaying: RaopNowPlaying? = null
@@ -64,7 +70,26 @@ data class TvOverlayState(
         get() = audioGeneration != null
 
     val showingAudio: Boolean
-        get() = showStandby && (audioProjectionActive || nowPlaying != null)
+        get() = showStandby && (audioProjectionActive || nowPlaying != null || hold == PlaybackHold.AUDIO)
+
+    val showHome: Boolean
+        get() = showStandby && !showingAudio && hold == null
+
+    /** A stream without video that plays through the video player, also while it is held. */
+    val visibleDirectAudio: DirectPlaybackTelemetry?
+        get() = directAudio.takeIf {
+            presentationState == PresentationState.DIRECT_ACTIVE || (hold == PlaybackHold.VIDEO && !showingAudio)
+        }
+
+    /** The name of the current screen for the diagnostics and the tests. */
+    internal val screen: String
+        get() = when {
+            showingAudio || visibleDirectAudio != null -> "audio"
+            hold != null -> "held"
+            showHome -> "home"
+            showingVideoLoading -> "loading"
+            else -> "video"
+        }
 
     val showingDirectAudio: Boolean
         get() = !visible && presentationState == PresentationState.DIRECT_ACTIVE && directAudio != null
@@ -105,7 +130,7 @@ data class TvOverlayState(
             visible = visible && !enteringVideo,
             presentationState = state,
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
-            directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE },
+            directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE || hold == PlaybackHold.VIDEO },
             directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,
             mirrorControlsVisible = mirrorControlsVisible && state == PresentationState.MIRROR_ACTIVE,
             videoControls = videoControls.takeIf { state == PresentationState.DIRECT_ACTIVE },
@@ -123,7 +148,29 @@ data class TvOverlayState(
 
     fun withAudioStreamStarted(generation: Int): TvOverlayState = copy(
         audioGeneration = generation,
-        awaitingAudioPresentation = !showStandby
+        awaitingAudioPresentation = !showStandby,
+        // The held song belongs to the previous stream.
+        nowPlaying = nowPlaying.takeIf { hold == null },
+        directAudio = directAudio.takeIf { hold == null },
+        hold = null
+    )
+
+    fun withVideoHeld(): TvOverlayState = copy(hold = PlaybackHold.VIDEO, videoControls = null)
+
+    /** Keeps the last song on screen without its stream. */
+    fun withAudioHeld(nowMs: Long): TvOverlayState = copy(
+        hold = PlaybackHold.AUDIO,
+        audioGeneration = null,
+        audioControlsAvailable = false,
+        nowPlaying = nowPlaying?.let { it.copy(progress = it.progress?.pausedAt(nowMs)) },
+        awaitingAudioPresentation = false,
+        pendingNowPlaying = null
+    )
+
+    fun withoutHold(): TvOverlayState = if (hold == null) this else copy(
+        hold = null,
+        nowPlaying = nowPlaying.takeIf { audioProjectionActive },
+        directAudio = null
     )
 
     fun withAudioStreamStopped(generationId: Int? = null): TvOverlayState =
@@ -140,6 +187,8 @@ data class TvOverlayState(
         if (generationId != null && generationId != 0 && audioGeneration != null && audioGeneration != generationId) {
             this
         } else when {
+            // The sender clears its metadata when its stream ends.
+            hold == PlaybackHold.AUDIO && metadata == null -> this
             showStandby -> copy(nowPlaying = metadata)
             awaitingAudioPresentation -> copy(pendingNowPlaying = metadata)
             else -> this

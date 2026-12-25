@@ -258,14 +258,15 @@ class SessionConnection(
         runCatching { service?.setAutoOpenVisual(enabled) }
     }
 
-    fun finishDirectPlayback(playbackId: Long) {
+    fun finishDirectPlayback(playbackId: Long, endedNaturally: Boolean = false) {
         val source = activeCallback ?: return
-        if (playbackId != 0L) runCatching { service?.finishDirectPlayback(source, playbackId) }
+        if (playbackId != 0L) runCatching { service?.finishDirectPlayback(source, playbackId, endedNaturally) }
     }
 
-    fun sendDacpCommand(audioGeneration: Int, command: String) {
+    /** [audioGeneration] is null for the video that plays now. */
+    fun sendDacpCommand(audioGeneration: Int?, command: String) {
         val source = activeCallback ?: return
-        runCatching { service?.sendDacpCommand(source, audioGeneration, command) }
+        runCatching { service?.sendDacpCommand(source, audioGeneration ?: 0, command) }
     }
 
     fun setProjectionVisible(visible: Boolean) {

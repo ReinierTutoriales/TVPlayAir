@@ -40,13 +40,14 @@ interface AirPlayProtocolEngine {
     fun start(config: AirPlayServerConfig): Boolean
     fun stop()
     fun updatePlaybackTelemetry(playbackId: Long, telemetry: DirectPlaybackTelemetry)
-    fun finishDirectPlayback(playbackId: Long)
+    fun finishDirectPlayback(playbackId: Long, endedNaturally: Boolean = false)
     fun currentGenerationId(): Int
 }
 
 data class ParsedDirectPlayRequest(
     val url: String,
-    val startPosition: Double
+    val startPosition: Double,
+    val uuid: String? = null
 )
 
 object AirPlayHttpRequestParser {
@@ -54,6 +55,7 @@ object AirPlayHttpRequestParser {
         "<key>\\s*Content-Location\\s*</key>\\s*<string>([^<]+)</string>",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
+    private val itemUuidRegex = Regex("[A-Za-z0-9-]{1,64}")
     private val xmlStartPosRegex = Regex(
         "<key>\\s*Start-Position\\s*</key>\\s*<(?:real|integer)>([^<]+)</(?:real|integer)>",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -74,7 +76,18 @@ object AirPlayHttpRequestParser {
         } else {
             findNumberInPlist(root, setOf("start-position", "startposition", "bookmark-time"))
         }
-        return ParsedDirectPlayRequest(url, normalizeStartPosition(position))
+        return ParsedDirectPlayRequest(url, normalizeStartPosition(position), findItemUuid(root))
+    }
+
+    /** The value returns to the sender inside XML, so only plain identifiers are kept. */
+    private fun findItemUuid(node: Any?, depth: Int = 0): String? {
+        if (depth > 8) return null
+        return when (node) {
+            is Map<*, *> -> (node["uuid"] as? String)?.takeIf(itemUuidRegex::matches)
+                ?: node.values.firstNotNullOfOrNull { findItemUuid(it, depth + 1) }
+            is List<*> -> node.firstNotNullOfOrNull { findItemUuid(it, depth + 1) }
+            else -> null
+        }
     }
 
     /** A removed playlist item can carry its own URL and must never start playback. */
@@ -207,7 +220,23 @@ object AirPlayPlaybackInfoFormatter {
         return (telemetry.positionSec + senderPosition - live).coerceAtLeast(0.0)
     }
 
-    fun formatPlist(telemetry: DirectPlaybackTelemetry): String {
+    fun formatPlist(telemetry: DirectPlaybackTelemetry): String = buildString {
+        append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ")
+        append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+        append("<plist version=\"1.0\">\n<dict>\n")
+        append(itemEntries(telemetry))
+        append("</dict>\n</plist>\n")
+    }
+
+    /** Until the next item starts, the sender must still see this one, at its end. */
+    fun ended(telemetry: DirectPlaybackTelemetry) = telemetry.copy(
+        positionSec = telemetry.durationSec, rate = 1f, isPlaying = false, isBuffering = false,
+        isReady = true, playWhenReady = false
+    )
+
+    /** The state of the current item, shared by /playback-info and the events of a playlist. */
+    fun itemEntries(telemetry: DirectPlaybackTelemetry): String {
         val duration = reportedDuration(telemetry)
         val position = reportedPosition(telemetry)
         val rate = telemetry.rate.coerceAtLeast(0f)
@@ -220,10 +249,6 @@ object AirPlayPlaybackInfoFormatter {
         val rateStr = String.format(Locale.US, "%.3f", rate)
 
         return buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-            append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ")
-            append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
-            append("<plist version=\"1.0\">\n<dict>\n")
             append("  <key>duration</key><real>").append(durationStr).append("</real>\n")
             append("  <key>position</key><real>").append(positionStr).append("</real>\n")
             append("  <key>rate</key><real>").append(rateStr).append("</real>\n")
@@ -241,7 +266,6 @@ object AirPlayPlaybackInfoFormatter {
                 append("<key>start</key><real>0.000</real>")
                 append("</dict></array>\n")
             }
-            append("</dict>\n</plist>\n")
         }
     }
 }

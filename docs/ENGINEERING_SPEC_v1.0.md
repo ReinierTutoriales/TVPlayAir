@@ -113,7 +113,7 @@ TVPlayAir/app/src/main/
 │   ├── shared_ring_buffer.hpp       # SPSC Lock-Free (ASharedMemory_create + mmap)
 │   ├── session_jni.cpp              # Puente productor (:session -> RingBuffer)
 │   ├── consumer_jni.cpp             # Puente consumidor (RingBuffer -> MediaCodec / Oboe)
-│   └── third_party/                 # libuxplay.a, openssl, libplist, llhttp, ffmpeg (solo audio)
+│   └── third_party/                 # openssl, libplist, llhttp, ffmpeg (solo audio)
 └── java/com/tvplayair/receiver/
     ├── service/TvPlaySessionService.kt
     ├── network/MdnsAdvertiser.kt

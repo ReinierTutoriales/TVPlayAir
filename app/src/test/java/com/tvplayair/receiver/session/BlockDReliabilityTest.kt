@@ -60,8 +60,8 @@ class BlockDReliabilityTest {
         }
         assertNotNull(req)
 
-        // Saturate the 8-slot reverse queue until the FCUP event is evicted.
-        repeat(10) { idx ->
+        // Saturate the reverse queue until the FCUP event is evicted.
+        repeat(EVENT_QUEUE_CAPACITY + 2) { idx ->
             events.sendFcupRequest("https://example.com/seg$idx.ts", 100 + idx)
         }
 

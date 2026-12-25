@@ -7,6 +7,7 @@ Needs ffmpeg, numpy and cryptography.
 Each app has its own color and tone, so every moment of the picture and the sound names the app it comes from.
 """
 import argparse
+import dataclasses
 import functools
 import http.server
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from fake_iphone import App, Music, Phone, Video
+from fake_iphone import App, Music, Phone, RemoteControl, Video
 
 PACKAGE = "com.tvplayair.receiver"
 WINDOW = 0.1
@@ -252,6 +253,7 @@ def make_media(folder):
         run("-f", "lavfi", "-i", f"color={rgb(color)}:s=640x360:r=25", "-f", "lavfi", "-i", f"sine=frequency={hz}",
             "-af", "volume=6dB", "-t", "300", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-movflags", "+faststart", str(folder / f"{color}.mp4"))
+    run("-i", str(folder / "blue.mp4"), "-t", "6", "-c", "copy", "-movflags", "+faststart", str(folder / "short.mp4"))
 
 
 def main():
@@ -279,6 +281,7 @@ def main():
     music_a, music_b, music_c = song("A", 440, "red"), song("B", 880, "green"), song("C", 1320, "magenta")
     plain = song("no cover", 1100)
     video_v, video_w = film("V", 660, "blue"), film("W", 550, "yellow")
+    short_v = dataclasses.replace(video_v, video=f"http://10.0.2.2:{MEDIA_PORT}/short.mp4")
     apps = [music_a, music_b, music_c, plain, video_v, video_w]
 
     subprocess.run(["adb", "install", "-r", "-g", options.apk], check=True, stdout=subprocess.DEVNULL)
@@ -300,6 +303,7 @@ def main():
     for app in apps:
         phone.tone(app.hz)
     phone.tone(0)
+    remote = RemoteControl(phone.identity()["DACP-ID"])
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(12)
 
@@ -322,12 +326,40 @@ def main():
             session["video"] = Video(phone, app)
         return action
 
+    def screens():
+        """The screens that the TV has shown so far."""
+        log = adb("logcat", "-d", "-s", "TVPlayAirDiag:I").decode(errors="replace")
+        return re.findall(r"route=screen show=(\w+)", log)
+
+    def expect_no_home(name, since):
+        shown = screens()[since:]
+        check.expect(f"the home screen never appears {name}", "home" not in shown, " > ".join(shown))
+
+    def press(key, command):
+        before = len(remote.commands)
+        shell(f"input keyevent {key}")
+        time.sleep(2)
+        check.expect(f"the phone receives {command} from the TV", (command, "1234567890") in remote.commands[before:],
+                     str(remote.commands[before:]))
+
+    def screenshot(name):
+        (options.out / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+    def next_item(start, wait=3.0):
+        """The app ends one item and needs some seconds to send the next one."""
+        def action():
+            session["video"].stop()
+            time.sleep(wait)
+            start(video_w)
+        return action
+
     def screen_text():
         shell("uiautomator dump /sdcard/ui.xml")
         return shell("cat /sdcard/ui.xml")
 
     try:
         check.step("music A starts", music(music_a), "A", "A")
+        seen = len(screens())
         check.step("video V replaces music A", video(video_v), "V", "V", within=6)
         check.step("music B replaces video V, which is never stopped", music(music_b), "B", "B")
         check.step("music C replaces music B", music(music_c), "C", "C")
@@ -336,9 +368,39 @@ def main():
         check.step("video W replaces it", video(video_w), "W", "W", within=6)
         check.step("video V replaces video W", video(video_v), "V", "V", within=6)
         check.step("the app of video W stops late", lambda: session["previous"].end(), "V", "V", within=1)
-        check.step("video V stops and nothing else plays", lambda: session["video"].end(), "standby", "silence")
+        expect_no_home("while the apps take turns", seen)
+        press("KEYCODE_MEDIA_NEXT", "nextitem")
+        press("KEYCODE_MEDIA_PREVIOUS", "previtem")
+        shell("input keyevent KEYCODE_DPAD_UP")
+        time.sleep(1)
+        screenshot("video-controls")
+        seen = len(screens())
+        check.step("the next video of the app comes 3 s later", next_item(lambda app: session["video"].play(app)),
+                   "W", "W", within=8, hold=11)
+        check.step("the app changes the item of its playlist", lambda: session["video"].insert(short_v), "V", None,
+                   within=5, hold=5)
+        described = [event for event in session["video"].received
+                     if event.get("params", {}).get("uuid") == session["video"].uuid]
+        check.expect("the phone learns which item plays", any(event.get("state") == "playing" for event in described))
+        time.sleep(5)
+        ending = [event.get("type") or event.get("state") for event in session["video"].received[-6:]]
+        check.expect("the phone learns that the video played to its end", ending == [
+            "loading", "itemPlayedToEnd", "stopped", "itemRemoved", "currentItemChanged", "stopped"], str(ending))
+        position = session["video"].position()
+        check.expect("the ended video stays at its end", position is not None and position > 5, str(position))
+        session["video"].seek(0)
+        time.sleep(3)
+        position = session["video"].position()
+        check.expect("a looped video starts again", position is not None and 0.5 < position < 5, str(position))
+        check.step("the next video follows the end of the last one", lambda: session["video"].play(video_v),
+                   "V", "V", within=6)
+        expect_no_home("between the videos of an app", seen)
+        check.step("video V stops and nothing else plays", lambda: session["video"].end(), "standby", "silence",
+                   within=11, hold=13)
         check.step("music B starts after the videos", music(music_b), "B", "B")
 
+        press("KEYCODE_MEDIA_NEXT", "nextitem")
+        press("KEYCODE_MEDIA_PREVIOUS", "previtem")
         check.step("music B pauses", lambda: session["music"].flush(), "B", "silence")
         check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
         check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")
@@ -366,11 +428,21 @@ def main():
         time.sleep(3)
         check.step("music C opens the minimized app", music(music_c), "C", "C", within=5, hold=9)
 
+        seen = len(screens())
+
+        def reconnect():
+            session.pop("music").end()
+            time.sleep(3)
+            music(music_b)()
+
+        check.step("another app opens its own connection 3 s later", reconnect, "B", "B", within=8, hold=11)
+        expect_no_home("between two connections", seen)
+
         old = session.pop("music")
         check.step("music A comes on a new connection", music(music_a), "A", "A")
         check.step("the old connection ends late", old.end, "A", "A", within=1)
         check.step("the phone disconnects without saying so",
-                   lambda: session.pop("music").end(teardown=False), "standby", "silence")
+                   lambda: session.pop("music").end(teardown=False), "standby", "silence", within=11, hold=13)
     except (OSError, RuntimeError) as error:
         check.expect("the TV answers the phone", False, str(error))
     finally:

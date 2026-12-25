@@ -54,6 +54,8 @@ import com.tvplayair.receiver.session.SessionEventListener
 import com.tvplayair.receiver.session.SessionService
 import com.tvplayair.receiver.ui.TvColors
 import com.tvplayair.receiver.ui.TvOverlayMenu
+import com.tvplayair.receiver.ui.PLAYBACK_HOLD_MS
+import com.tvplayair.receiver.ui.PlaybackHold
 import com.tvplayair.receiver.ui.TvOverlayState
 import com.tvplayair.receiver.video.DIRECT_STARTUP_TIMEOUT_MS
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
@@ -93,7 +95,16 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private var directStartupTimeout: Runnable? = null
     private var mirrorSurfaceTimeout: Runnable? = null
     private var directRequestedAtMs = 0L
-    private var overlayState by mutableStateOf(TvOverlayState())
+    private val shownState = mutableStateOf(TvOverlayState())
+    private var overlayState: TvOverlayState
+        get() = shownState.value
+        set(value) {
+            val previous = shownState.value.screen
+            shownState.value = value
+            if (value.screen != previous) Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=screen show=${value.screen}")
+        }
+    // The surface shows a frame of the last video, which stays until the next one is ready.
+    private var directFrameVisible = false
 
     private val overlaySettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refreshAccessStatus()
@@ -107,12 +118,14 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingVideoSelect: Pair<Long, Long>? = null
     private val hidePlaybackControls = Runnable { dismissPlaybackControls() }
+    private val endPlaybackHold = Runnable { releasePlaybackHold() }
     private val askForAccess = Runnable { requestNextAccess() }
     private val closeOverlayOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when {
                 overlayState.visible -> setOverlayVisible(false)
                 overlayState.showingVideoControls || overlayState.showingMirrorControls -> dismissPlaybackControls()
+                overlayState.hold != null -> releasePlaybackHold()
                 presentationCoordinator.state == PresentationState.MIRROR_ACTIVE ||
                     presentationCoordinator.state == PresentationState.MIRROR_WAITING_KEYFRAME -> {
                     finishMirrorPresentation()
@@ -183,6 +196,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         onToggleAutoStartReceiver = ::toggleAutoStartReceiver,
                         onAdjustAudioOffset = ::adjustAudioOffset,
                         onAudioCommand = { command -> sendAudioCommand(command, audioGeneration) },
+                        onVideoCommand = ::sendVideoCommand,
                         onVideoToggle = { toggleVideoFromControls(directPlaybackId) },
                         onSeekTo = ::seekVideoTo,
                         onPlaybackInteraction = ::refreshPlaybackControlsTimeout
@@ -260,10 +274,10 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             }
 
             override fun onPlaybackFinished(playbackId: Long) {
-                if (directPlaybackId == playbackId && webVideoPlayer.endedWithError) showPlaybackFailure()
-                if (presentationCoordinator.finishDirectPlayback(playbackId)) {
-                    finishDirectSession(playbackId)
-                }
+                val failed = webVideoPlayer.endedWithError
+                val endedNaturally = webVideoPlayer.endedNaturally
+                if (directPlaybackId == playbackId && failed) showPlaybackFailure()
+                finishDirectVideo(playbackId, hold = !failed, endedNaturally = endedNaturally)
             }
 
             override fun onSystemPlaybackIntent(playbackId: Long, playWhenReady: Boolean) {
@@ -316,6 +330,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 directPlaybackId = 0L
                 cancelDirectStartupTimeout()
                 dismissPlaybackControls()
+                releasePlaybackHold()
                 presentationCoordinator.onSessionDied()
                 overlayState = overlayState.withAudioStreamStopped().withPresentation(presentationCoordinator.state)
                     .copy(connectedClient = null, receiverAvailability = ReceiverAvailability.STARTING)
@@ -361,11 +376,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                     "play" -> presentationCoordinator.playDirect()
                     "pause" -> presentationCoordinator.pauseDirect()
                     "seek" -> presentationCoordinator.seekDirect(value)
-                    "stop" -> {
-                        if (presentationCoordinator.finishDirectPlayback(playbackId, senderStop = true)) {
-                            finishDirectSession(playbackId)
-                        }
-                    }
+                    "stop" -> finishDirectVideo(playbackId, hold = true, senderStop = true)
                 }
                 syncPresentationState()
             }
@@ -383,7 +394,11 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             }
 
             override fun onAudioStreamStarted(generationId: Int) {
+                val replacesHeldVideo = overlayState.hold == PlaybackHold.VIDEO
+                mainHandler.removeCallbacks(endPlaybackHold)
                 overlayState = overlayState.withAudioStreamStarted(generationId)
+                if (replacesHeldVideo) hideAllSurfaces()
+                updateBackHandling()
                 updateScreenWake()
                 audioConsumer.setGeneration(generationId)
                 if (sharedMemoryReady) {
@@ -397,13 +412,18 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                     overlayState.audioGeneration != generationId
                 ) return
                 audioConsumer.stop()
-                overlayState = overlayState.withAudioStreamStopped(generationId).let { state ->
+                val stopped = if (screenStarted && overlayState.showingAudio && overlayState.audioProjectionActive) {
+                    startPlaybackHold()
+                    overlayState.withAudioHeld(SystemClock.elapsedRealtime())
+                } else overlayState.withAudioStreamStopped(generationId)
+                overlayState = stopped.let { state ->
                     if (!mirrorRequested && !presentationCoordinator.hasDirectPlayback) {
                         state.copy(connectedClient = null)
                     } else {
                         state
                     }
                 }
+                updateBackHandling()
                 updateScreenWake()
             }
 
@@ -476,6 +496,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         saveDirectCheckpoint()
         screenStarted = false
         dismissPlaybackControls()
+        releasePlaybackHold()
         sessionConnection.setProjectionVisible(false)
         if (overlayState.audioProjectionActive && directPlaybackId == 0L) handOffAudio()
         super.onStop()
@@ -494,7 +515,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             presentationCoordinator.state == PresentationState.MIRROR_ACTIVE &&
             !overlayState.showingMirrorControls
         val openFromProjectionHome = isSelectKey(keyCode) && overlayState.projectionHome &&
-            !overlayState.visible && overlayState.showStandby && !overlayState.showingAudio
+            !overlayState.visible && overlayState.showHome
         if (isSettingsKey(keyCode) || openDuringMirror || openFromProjectionHome) {
             if (event?.repeatCount == 0) event.startTracking()
             return true
@@ -553,13 +574,12 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                if (inDirectMode) return true
-                sendAudioKey(DacpCommand.NEXT, event)
+                if (inDirectMode) sendVideoKey(DacpCommand.NEXT, event) else sendAudioKey(DacpCommand.NEXT, event)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                if (inDirectMode) return true
-                sendAudioKey(DacpCommand.PREVIOUS, event)
+                if (inDirectMode) sendVideoKey(DacpCommand.PREVIOUS, event)
+                else sendAudioKey(DacpCommand.PREVIOUS, event)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
@@ -614,7 +634,23 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
     }
 
+    /** Only the app of the phone knows its playlist, so it changes the item of a video. */
+    private fun sendVideoCommand(command: DacpCommand) {
+        if (!presentationCoordinator.hasDirectPlayback) return
+        if (!overlayState.audioControlsAvailable) {
+            Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
+        }
+        // Without an endpoint the receiver looks for the remote control again.
+        sessionConnection.sendDacpCommand(null, command.wirePath)
+        refreshPlaybackControlsTimeout()
+    }
+
+    private fun sendVideoKey(command: DacpCommand, event: KeyEvent?) {
+        if (event == null || event.repeatCount == 0) sendVideoCommand(command)
+    }
+
     private fun sendAudioCommand(command: DacpCommand, generation: Int?) {
+        if (overlayState.hold != null) return
         if (generation == null || !overlayState.canSendAudioControl(generation)) {
             if (!overlayState.showingAudio && !overlayState.showingMirrorControls) return
             Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
@@ -644,9 +680,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (overlayState.videoControls != null || overlayState.mirrorControlsVisible) {
             overlayState = overlayState.copy(videoControls = null, mirrorControlsVisible = false)
         }
-        closeOverlayOnBack.isEnabled = overlayState.visible ||
-            (::presentationCoordinator.isInitialized &&
-                presentationCoordinator.state == PresentationState.MIRROR_ACTIVE)
+        updateBackHandling()
     }
 
     /** A held key repeats. The iPhone must receive each remote command only once. */
@@ -675,7 +709,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (event?.isTracking == true && (isSettingsKey(keyCode) || isSelectKey(keyCode))) {
             if (!event.isCanceled) {
                 val canOpenWithSelect = presentationCoordinator.state == PresentationState.MIRROR_ACTIVE ||
-                    (overlayState.projectionHome && overlayState.showStandby && !overlayState.showingAudio)
+                    (overlayState.projectionHome && overlayState.showHome)
                 if (isSettingsKey(keyCode) || canOpenWithSelect) {
                     setOverlayVisible(!isSettingsKey(keyCode) || !overlayState.visible)
                 }
@@ -758,7 +792,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     /** Asks once for each access that the receiver needs to work and open without this screen. */
     private fun requestNextAccess() {
-        if (!overlayState.showStandby || overlayState.showingAudio) return
+        if (!overlayState.showHome) return
         val prefs = getPreferences(MODE_PRIVATE)
         fun firstRequest(key: String): Boolean {
             if (prefs.getBoolean(key, false)) return false
@@ -869,9 +903,15 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (video.url.isBlank() || !video.airPlayPosition.isFinite() || id <= 0L) return false
         if (directPlaybackId == id && presentationCoordinator.hasDirectPlayback) return true
         dismissPlaybackControls()
-        overlayState = overlayState.clearAudioMetadata().copy(visible = false, directAudio = null)
-        directAspectRatio = null
-        updateDirectSurfaceAspectRatio()
+        mainHandler.removeCallbacks(endPlaybackHold)
+        // One change, so that the home screen never shows between two items.
+        overlayState = overlayState.withoutHold().clearAudioMetadata()
+            .copy(visible = false, directAudio = null)
+            .withPresentation(PresentationState.SWITCHING_TO_DIRECT)
+        if (!directFrameVisible) {
+            directAspectRatio = null
+            updateDirectSurfaceAspectRatio()
+        }
         cancelDirectStartupTimeout()
         directPlaybackId = id
         directRequestedAtMs = SystemClock.elapsedRealtime()
@@ -936,11 +976,41 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         syncPresentationState()
     }
 
-    private fun finishDirectSession(playbackId: Long) {
+    private fun finishDirectSession(playbackId: Long) = finishDirectSession(playbackId, endedNaturally = false)
+
+    private fun finishDirectSession(playbackId: Long, endedNaturally: Boolean) {
         if (directPlaybackId != playbackId) return
         directPlaybackId = 0L
-        sessionConnection.finishDirectPlayback(playbackId)
+        sessionConnection.finishDirectPlayback(playbackId, endedNaturally)
         syncPresentationState()
+    }
+
+    /** With [hold], the last picture waits for the next item instead of the home screen. */
+    private fun finishDirectVideo(
+        playbackId: Long, hold: Boolean, senderStop: Boolean = false, endedNaturally: Boolean = false
+    ) {
+        if (directPlaybackId != playbackId || !presentationCoordinator.hasDirectPlayback) return
+        if (hold && screenStarted) overlayState = overlayState.withVideoHeld()
+        presentationCoordinator.finishDirectPlayback(playbackId, senderStop)
+        finishDirectSession(playbackId, endedNaturally)
+        if (overlayState.hold == null) return
+        if (presentationCoordinator.state == PresentationState.IDLE) startPlaybackHold()
+        else overlayState = overlayState.copy(hold = null)
+    }
+
+    private fun startPlaybackHold() {
+        mainHandler.removeCallbacks(endPlaybackHold)
+        mainHandler.postDelayed(endPlaybackHold, PLAYBACK_HOLD_MS)
+    }
+
+    /** Nothing followed the last playback, or the person wants to leave it. */
+    private fun releasePlaybackHold() {
+        mainHandler.removeCallbacks(endPlaybackHold)
+        if (overlayState.hold == null) return
+        overlayState = overlayState.withoutHold()
+        if (presentationCoordinator.state == PresentationState.IDLE) hideAllSurfaces()
+        updateBackHandling()
+        updateScreenWake()
     }
 
     private fun cancelDirectStartupTimeout() {
@@ -977,11 +1047,17 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (state == PresentationState.DIRECT_ACTIVE) {
             overlayState = overlayState.withDirectTelemetry(presentationCoordinator.directTelemetry())
         }
+        updateBackHandling()
+        updateScreenWake()
+    }
+
+    private fun updateBackHandling() {
+        val state = overlayState.presentationState
         closeOverlayOnBack.isEnabled = overlayState.visible ||
             overlayState.showingVideoControls ||
+            overlayState.hold != null ||
             state == PresentationState.MIRROR_ACTIVE ||
             state == PresentationState.MIRROR_WAITING_KEYFRAME
-        updateScreenWake()
     }
 
     private fun updateScreenWake() {
@@ -1028,22 +1104,26 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     }
 
     override fun showMirrorSurface() {
+        directFrameVisible = false
         directSurfaceView.visibility = View.INVISIBLE
         videoStartupCover.visibility = View.VISIBLE
         mirrorSurfaceView.visibility = View.VISIBLE
     }
 
     override fun showDirectSurface() {
-        videoStartupCover.visibility = View.VISIBLE
+        videoStartupCover.visibility = if (directFrameVisible) View.GONE else View.VISIBLE
         mirrorSurfaceView.visibility = View.INVISIBLE
         directSurfaceView.visibility = View.VISIBLE
     }
 
     override fun revealDirectSurface() {
+        directFrameVisible = !presentationCoordinator.directTelemetry().audioOnly
         videoStartupCover.visibility = View.GONE
     }
 
     override fun hideAllSurfaces() {
+        if (overlayState.hold == PlaybackHold.VIDEO) return
+        directFrameVisible = false
         mirrorSurfaceView.visibility = View.INVISIBLE
         directSurfaceView.visibility = View.INVISIBLE
         videoStartupCover.visibility = View.GONE
@@ -1067,6 +1147,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (isDirectSurface) directFrameVisible = false
             if (destroyingView || !::presentationCoordinator.isInitialized ||
                 (isDirectSurface && isChangingConfigurations)
             ) return

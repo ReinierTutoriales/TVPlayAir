@@ -54,6 +54,9 @@ class AirPlayDirectHttpServer(
     }
     private val idleTelemetry = DirectPlaybackTelemetry(0.0, 0.0, 0f, isPlaying = false, isBuffering = false)
     private val latestTelemetry = AtomicReference(idleTelemetry)
+    private var currentItem: ParsedDirectPlayRequest? = null
+    /** The item that played to its end. A sender that loops it only sends a new position. */
+    private var endedItem: ParsedDirectPlayRequest? = null
     private val clientExecutor = ThreadPoolExecutor(
         4,
         24,
@@ -87,6 +90,7 @@ class AirPlayDirectHttpServer(
             synchronized(playbackEvents) {
                 if (!socket.isClosed) {
                     if (opensProjection) {
+                        endedItem = null
                         playbackEvents.openMirror { id ->
                             Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                 "route=direct id=$id event=handoff next=mirror generation=$generation")
@@ -117,6 +121,7 @@ class AirPlayDirectHttpServer(
         val playing = playbackEvents.playingId()
         // A video that started after this audio was heard keeps the TV.
         if (playing != null && playing != replacedVideo) return@synchronized
+        endedItem = null
         if (playing != null) {
             playbackEvents.yieldToAudio(playing) { id ->
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=handoff next=raop")
@@ -201,13 +206,28 @@ class AirPlayDirectHttpServer(
         playbackEvents.update(playbackId, telemetry) { latestTelemetry.set(telemetry) }
     }
 
-    override fun finishDirectPlayback(playbackId: Long) {
-        playbackEvents.finish(playbackId) {
+    override fun finishDirectPlayback(playbackId: Long, endedNaturally: Boolean) {
+        playbackEvents.finish(playbackId, endedNaturally) {
             fcupRequests.reset()
-            latestTelemetry.set(idleTelemetry)
+            val last = latestTelemetry.get()
+            val keepsItem = endedNaturally && last.durationSec > 0.0 && last.livePositionSec == null
+            endedItem = currentItem.takeIf { keepsItem }
+            latestTelemetry.set(if (keepsItem) AirPlayPlaybackInfoFormatter.ended(last) else idleTelemetry)
             audioTakeover.onVideoEnded()
         }
     }
+
+    private fun forgetEndedItem() = synchronized(playbackEvents) {
+        if (endedItem != null) latestTelemetry.set(idleTelemetry)
+        endedItem = null
+    }
+
+    private fun restartEndedItem(sessionKey: AirPlayPlaybackEvents.SessionKey, position: Double): Boolean =
+        synchronized(playbackEvents) {
+            val item = endedItem ?: return false
+            if (position >= latestTelemetry.get().durationSec - 1.0) return false
+            startDirectPlayback(sessionKey, item.copy(startPosition = position), explicit = false)
+        }
 
     override fun currentGenerationId(): Int = generationId.get()
 
@@ -305,10 +325,6 @@ class AirPlayDirectHttpServer(
             val dacpId = headers["dacp-id"].orEmpty()
             val activeRemote = headers["active-remote"].orEmpty()
             val userAgent = headers["user-agent"].orEmpty().ifBlank { "Apple Device" }
-            if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
-                listener.onClientConnected(userAgent, dacpId, activeRemote, sock.inetAddress)
-            }
-
             val contentType = headers["content-type"].orEmpty()
             val isRtsp = RtspMessageParser.isRtspRequestLine(firstLine)
             val cseq = headers["cseq"]
@@ -343,7 +359,12 @@ class AirPlayDirectHttpServer(
             try {
                 dispatchRequest(method, path, fullPath, body, output, sessionKey, crypto, isLoopback, peer)
                 // This request can have started the playback.
-                if (isControl && playbackEvents.mayControl(sessionKey)) latestControlSocket = sock
+                if (isControl && playbackEvents.mayControl(sessionKey)) {
+                    latestControlSocket = sock
+                    if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
+                        listener.onClientConnected(userAgent, dacpId, activeRemote, sock.inetAddress)
+                    }
+                }
             } finally {
                 currentRequestProtocol.remove()
                 currentRequestCSeq.remove()
@@ -429,12 +450,14 @@ class AirPlayDirectHttpServer(
         parsed: ParsedDirectPlayRequest,
         explicit: Boolean = true
     ): Boolean {
-        return playbackEvents.start(sessionKey, explicit, onMirrorRetired = {
+        return playbackEvents.start(sessionKey, explicit, parsed.uuid, onMirrorRetired = {
             Log.i(TAG, "Closing active mirroring stream for direct video")
             mirrorReceiver.closeActiveStream("direct_handoff")
             activeMirrorGeneration?.let(listener::onMirrorStreamEnded)
             activeMirrorGeneration = null
         }) { playbackId ->
+            currentItem = parsed
+            endedItem = null
             audioTakeover.onVideoStarted()
             fcupRequests.reset(playbackId)
             latestTelemetry.set(idleTelemetry.copy(isBuffering = true))
@@ -754,6 +777,7 @@ class AirPlayDirectHttpServer(
                 }
                 if (AirPlayHttpRequestParser.isPlaylistRemoval(bodyBytes)) {
                     // The sender follows with /stop or a new /play when playback itself changes.
+                    synchronized(playbackEvents) { endedItem = null }
                     Log.i(TAG, "-> /action playlistRemove 200 OK")
                     writeResponse(output, 200, "OK")
                 } else if (handleFcupResponsePlist(bodyBytes)) {
@@ -785,7 +809,7 @@ class AirPlayDirectHttpServer(
                 }
                 val position = AirPlayHttpRequestParser.parseQueryDouble(fullPath, "position")
                 if (position != null) {
-                    playbackEvents.control(sessionKey) { id ->
+                    if (!restartEndedItem(sessionKey, position)) playbackEvents.control(sessionKey) { id ->
                         val target = AirPlayPlaybackInfoFormatter.positionInWindow(latestTelemetry.get(), position)
                         listener.onDirectVideoCommand("seek", target, id)
                     }
@@ -815,6 +839,7 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 403, "Forbidden")
                     return
                 }
+                forgetEndedItem()
                 playbackEvents.control(sessionKey, stop = true) { id ->
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=sender_stop")
                     audioTakeover.onVideoEnded()
@@ -868,7 +893,7 @@ class AirPlayDirectHttpServer(
                 Log.i(TAG, "-> $method /getProperty 200 OK")
                 writeBinaryResponse(output, 200, "OK", "application/x-apple-binary-plist", reply)
             }
-            method == "POST" && (path == "/audioMode" || path == "/fp-setup2") -> {
+            method == "POST" && path in setOf("/audioMode", "/fp-setup2", "/feedback") -> {
                 Log.i(TAG, "-> POST $path 200 OK")
                 writeResponse(output, 200, "OK")
             }

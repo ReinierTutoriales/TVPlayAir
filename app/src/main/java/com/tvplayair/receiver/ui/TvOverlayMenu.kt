@@ -84,13 +84,14 @@ fun TvOverlayMenu(
     onToggleAutoStartReceiver: () -> Unit,
     onAdjustAudioOffset: (Int) -> Unit,
     onAudioCommand: (DacpCommand) -> Unit,
+    onVideoCommand: (DacpCommand) -> Unit,
     onVideoToggle: () -> Unit,
     onSeekTo: (Double) -> Unit,
     onPlaybackInteraction: () -> Unit
 ) {
     // Behind the settings the current screen stays visible without any focusable control.
     val interactive = !state.visible
-    val direct = state.directAudio.takeIf { state.presentationState == PresentationState.DIRECT_ACTIVE }
+    val direct = state.visibleDirectAudio
     Box(Modifier.fillMaxSize()) {
         when {
             direct != null || state.showingAudio -> {
@@ -108,8 +109,7 @@ fun TvOverlayMenu(
                         TvPlaybackControls(
                             telemetry = direct,
                             onToggle = onVideoToggle,
-                            // Direct playback must never expose DACP controls from a previous audio session.
-                            onAudioCommand = onAudioCommand.takeIf { direct == null },
+                            onRemoteCommand = if (direct == null) onAudioCommand else onVideoCommand,
                             seek = seek,
                             audioRunning = remote?.progress?.running,
                             onOpenMenu = onOpenMenu
@@ -128,19 +128,25 @@ fun TvOverlayMenu(
                     TvPlaybackControls(
                         telemetry = null,
                         onToggle = onVideoToggle,
-                        onAudioCommand = onAudioCommand.takeIf { state.audioProjectionActive },
+                        onRemoteCommand = onAudioCommand.takeIf { state.audioProjectionActive },
                         onOpenMenu = onOpenMenu
                     )
                 }
             }
             state.showingVideoControls -> {
-                state.videoControls?.let { TvVideoControls(it, onVideoToggle, onSeekTo, onPlaybackInteraction) }
+                state.videoControls?.let { 
+                    TvVideoControls(it, onVideoToggle, onVideoCommand, onSeekTo, onPlaybackInteraction)
+                }
             }
-            state.showStandby && !state.projectionHome -> TvStandbyScreen(
+            state.showHome && !state.projectionHome -> TvStandbyScreen(
                 state, interactive, onCycleReceiverName, onToggleAutoOpenVisual, onOpenMenu
             )
         }
-        if (state.showingVideoLoading) VideoLoading(Modifier.align(Alignment.Center))
+        // A held picture that nothing follows must not look stuck, but the next item usually takes a moment.
+        val waiting = state.hold == PlaybackHold.VIDEO && !state.showingAudio && direct == null
+        if (state.showingVideoLoading || waiting) {
+            VideoLoading(Modifier.align(Alignment.Center), delayMs = if (waiting) 1_200 else 400)
+        }
         if (state.visible) {
             TvSettingsPanel(
                 state = state,
@@ -195,11 +201,11 @@ private val DirectPlaybackTelemetry.hasDuration: Boolean
     get() = durationSec.isFinite() && durationSec > 0.0
 
 @Composable
-private fun VideoLoading(modifier: Modifier) {
+private fun VideoLoading(modifier: Modifier, delayMs: Long) {
     var show by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(delayMs) {
         // Short interruptions should not flash an indicator.
-        delay(400)
+        delay(delayMs)
         show = true
     }
     if (!show) return
@@ -242,6 +248,7 @@ private fun VideoLoading(modifier: Modifier) {
 private fun TvVideoControls(
     telemetry: DirectPlaybackTelemetry,
     onToggle: () -> Unit,
+    onRemoteCommand: (DacpCommand) -> Unit,
     onSeekTo: (Double) -> Unit,
     onInteraction: () -> Unit
 ) {
@@ -297,7 +304,7 @@ private fun TvVideoControls(
                 }
             }
             if (telemetry.hasDuration) PlaybackTimeline(telemetry, seek)
-            TvPlaybackControls(telemetry, onToggle, seek = seek)
+            TvPlaybackControls(telemetry, onToggle, onRemoteCommand = onRemoteCommand, seek = seek)
         }
     }
 }
@@ -363,20 +370,20 @@ private fun TvPlaybackControls(
     telemetry: DirectPlaybackTelemetry?,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    onAudioCommand: ((DacpCommand) -> Unit)? = null,
+    onRemoteCommand: ((DacpCommand) -> Unit)? = null,
     seek: SeekPreview? = null,
     audioRunning: Boolean? = null,
     onOpenMenu: (() -> Unit)? = null
 ) {
     val initialFocus = remember { FocusRequester() }
-    val canToggle = telemetry != null || onAudioCommand != null
+    val canToggle = telemetry != null || onRemoteCommand != null
     if (!canToggle && onOpenMenu == null) return
     LaunchedEffect(canToggle) { initialFocus.requestFocus() }
     val canSkip = telemetry?.canSeek == true && telemetry.hasDuration && seek != null
     TvMediaControlGroup(modifier) {
-        if (onAudioCommand != null) {
+        if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
-                onAudioCommand(DacpCommand.PREVIOUS)
+                onRemoteCommand(DacpCommand.PREVIOUS)
             })
         }
         if (canSkip) {
@@ -394,7 +401,7 @@ private fun TvPlaybackControls(
                 icon = icon,
                 label = stringResource(label),
                 onClick = {
-                    if (telemetry != null) onToggle() else onAudioCommand?.invoke(DacpCommand.PLAY_PAUSE)
+                    if (telemetry != null) onToggle() else onRemoteCommand?.invoke(DacpCommand.PLAY_PAUSE)
                 },
                 modifier = Modifier.focusRequester(initialFocus),
                 primary = true
@@ -405,9 +412,9 @@ private fun TvPlaybackControls(
                 seek?.skip(SEEK_BUTTON_SEC)
             })
         }
-        if (onAudioCommand != null) {
+        if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {
-                onAudioCommand(DacpCommand.NEXT)
+                onRemoteCommand(DacpCommand.NEXT)
             })
         }
         if (onOpenMenu != null) {

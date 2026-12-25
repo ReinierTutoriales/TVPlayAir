@@ -220,4 +220,39 @@ class TvOverlayStateTest {
         assertFalse(active.withDirectTelemetry(buffering.copy(audioOnly = true)).showingVideoLoading)
         assertFalse(active.withDirectTelemetry(buffering).withPresentation(PresentationState.IDLE).showingVideoLoading)
     }
+
+    @Test
+    fun aFinishedVideoWaitsForTheNextOneWithoutTheHomeScreen() {
+        val playing = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+        val held = playing.withVideoHeld().withPresentation(PresentationState.IDLE)
+        assertFalse(held.showHome)
+        assertEquals("held", held.screen)
+        assertTrue(held.withoutHold().showHome)
+        assertFalse(held.withoutHold().withPresentation(PresentationState.SWITCHING_TO_DIRECT).showHome)
+    }
+
+    @Test
+    fun aFinishedSongStaysUntilTheNextStreamAndNeverMixesWithIt() {
+        val song = RaopNowPlaying(track = RaopTrack("Song", "Artist", null), artwork = byteArrayOf(1))
+        val held = TvOverlayState().withAudioStreamStarted(1).withNowPlaying(song, 1).withAudioHeld(0)
+        assertEquals("audio", held.screen)
+        assertEquals("Song", held.withNowPlaying(null).nowPlaying?.track?.title)
+        assertFalse(held.canSendAudioControl(1))
+
+        val next = held.withAudioStreamStarted(2)
+        assertNull(next.nowPlaying)
+        assertEquals("audio", next.screen)
+        assertTrue(held.withoutHold().showHome)
+        assertNull(held.withoutHold().nowPlaying)
+    }
+
+    @Test
+    fun aHeldAudioOnlyStreamKeepsItsTitleUntilOtherMusicStarts() {
+        val telemetry = DirectPlaybackTelemetry(60.0, 60.0, 0f, false, false, title = "Song", audioOnly = true)
+        val held = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withDirectTelemetry(telemetry).withVideoHeld().withPresentation(PresentationState.IDLE)
+        assertEquals("Song", held.visibleDirectAudio?.title)
+        assertNull(held.withAudioStreamStarted(1).visibleDirectAudio)
+        assertNull(held.withoutHold().visibleDirectAudio)
+    }
 }
