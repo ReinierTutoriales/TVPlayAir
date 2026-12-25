@@ -3,11 +3,17 @@ package com.tvplayair.receiver.session
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class PcmResamplerQualityTest {
     @Test
-    fun `cubic Hermite resampler preserves full-scale bounds without overflow`() {
+    fun `resampler preserves full-scale bounds without overflow`() {
         val resampler = PcmResampler()
         val src = shortArrayOf(
             Short.MIN_VALUE, Short.MAX_VALUE,
@@ -24,7 +30,7 @@ class PcmResamplerQualityTest {
     }
 
     @Test
-    fun `cubic Hermite resampler tracks smooth ramp accurately`() {
+    fun `resampler tracks smooth ramp accurately`() {
         val resampler = PcmResampler()
         val srcFrames = 441
         val src = ShortArray(srcFrames * 2) { idx ->
@@ -34,8 +40,9 @@ class PcmResamplerQualityTest {
         val dst = ShortArray(480 * 2)
         val outFrames = resampler.resampleStereoI16(src, srcFrames, 44_100, dst)
         assertEquals(479, outFrames)
-        // Midpoint frame ~240 should be close to 220 * 50 = 11000
-        assertTrue(abs(dst[240 * 2] - 11_000) < 250)
+        // Output frame 240 is input frame 220.5, which leaves the filter after its delay.
+        val expected = ((240 * 44_100.0 / 48_000) - PcmResampler.DELAY_FRAMES) * 50
+        assertTrue(abs(dst[240 * 2] - expected) < 5)
     }
 
     @Test
@@ -44,8 +51,8 @@ class PcmResamplerQualityTest {
         assertEquals(150, PcmResampler.computeDriftPpm(0))
         assertEquals(150, PcmResampler.computeDriftPpm(3))
         assertEquals(0, PcmResampler.computeDriftPpm(4))
-        assertEquals(0, PcmResampler.computeDriftPpm(39))
-        assertEquals(-150, PcmResampler.computeDriftPpm(40))
+        assertEquals(0, PcmResampler.computeDriftPpm(23))
+        assertEquals(-150, PcmResampler.computeDriftPpm(24))
         assertEquals(-150, PcmResampler.computeDriftPpm(100))
     }
 
@@ -79,4 +86,36 @@ class PcmResamplerQualityTest {
         }
     }
 
+    /** Everything that is not the tone itself is distortion of the conversion. */
+    @Test
+    fun `resampler keeps high tones clean`() {
+        for (tone in listOf(1_000.0, 10_000.0, 16_000.0)) {
+            val frames = 22_050
+            val src = ShortArray(frames * 2) {
+                (20_000 * sin(2 * PI * tone * (it / 2) / 44_100)).roundToInt().toShort()
+            }
+            val dst = ShortArray(24_100 * 2)
+            val out = PcmResampler().resampleStereoI16(src, frames, 44_100, dst)
+            val from = 200
+            val count = out - from
+            var a = 0.0
+            var b = 0.0
+            for (i in from until out) {
+                a += dst[i * 2] * sin(2 * PI * tone * i / 48_000)
+                b += dst[i * 2] * cos(2 * PI * tone * i / 48_000)
+            }
+            a *= 2.0 / count
+            b *= 2.0 / count
+            var residue = 0.0
+            for (i in from until out) {
+                val angle = 2 * PI * tone * i / 48_000
+                val error = dst[i * 2] - a * sin(angle) - b * cos(angle)
+                residue += error * error
+            }
+            val amplitude = sqrt(a * a + b * b)
+            val ratioDb = 20 * log10(amplitude / sqrt(2 * residue / count))
+            assertEquals(20_000.0, amplitude, 100.0)
+            assertTrue("tone=$tone distortion=-$ratioDb dB", ratioDb > 65)
+        }
+    }
 }

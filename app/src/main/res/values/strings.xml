@@ -25,8 +25,6 @@
     <string name="receiver_notification_settings_unavailable">El televisor no muestra los ajustes de notificaciones.</string>
     <string name="receiver_channel">Receptor en segundo plano</string>
     <string name="video_unavailable">No se pudo reproducir el vídeo. Prueba a enviarlo otra vez.</string>
-    <string name="video_back_10">Retroceder 10 segundos</string>
-    <string name="video_forward_10">Avanzar 10 segundos</string>
     <string name="video_live">En directo</string>
     <string name="settings_title">Ajustes</string>
     <string name="settings_receiver">Receptor</string>
@@ -42,7 +40,7 @@
     <string name="exit_forced">Cierre forzado por el usuario o el televisor</string>
     <string name="exit_system">Lo cerró el sistema</string>
     <string name="receiver_background_settings_unavailable">El televisor no muestra el ajuste de ahorro de energía.</string>
-    <string name="audio_control_unavailable">El dispositivo que envía la música no responde al control remoto. Cambia la pista desde él.</string>
+    <string name="audio_control_unavailable">El dispositivo que envía no responde al control remoto. Cambia el contenido desde él.</string>
     <string name="settings_resolution">Límite de resolución</string>
     <string name="settings_codec">Códec anunciado</string>
     <string name="settings_offset">Desfase de audio</string>

@@ -6,6 +6,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.io.EOFException
 import java.io.IOException
@@ -90,6 +91,7 @@ class DacpController(
         private const val READ_TIMEOUT_MS = 2_000
         private const val MAX_RESOLVE_ATTEMPTS = 4
         private const val RESOLVE_RETRY_DELAY_MS = 750L
+        private const val WAITING_COMMAND_MS = 4_000L
         // A sender can publish its remote service some time after the music starts.
         private val lookupDelaysMs = longArrayOf(0, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
     }
@@ -117,6 +119,13 @@ class DacpController(
     private var senderAddress: InetAddress? = null
     private var pendingLookup: Runnable? = null
 
+    /** The last press, until the remote control of the sender is found. */
+    private class WaitingCommand(val name: String, val expiresAtMs: Long, val stillCurrent: () -> Boolean)
+
+    private var waitingCommand: WaitingCommand? = null
+
+    private class NotDeliveredException(cause: IOException) : IOException(cause)
+
     @Synchronized
     fun onClientConnected(dacpId: String, activeRemote: String, address: InetAddress? = null) {
         val expectedName = DacpRequestBuilder.expectedServiceName(dacpId)
@@ -131,6 +140,7 @@ class DacpController(
         ) return
 
         targetGeneration++
+        waitingCommand = null
         stopDiscovery()
         targetServiceName = expectedName
         activeRemoteToken = activeRemote
@@ -143,6 +153,7 @@ class DacpController(
     @Synchronized
     fun onClientDisconnected() {
         targetGeneration++
+        waitingCommand = null
         stopDiscovery()
         stopLookup()
         targetServiceName = null
@@ -152,10 +163,14 @@ class DacpController(
     }
 
     @Synchronized
-    fun sendCommand(commandName: String, stillCurrent: () -> Boolean): Boolean {
+    fun sendCommand(commandName: String, stillCurrent: () -> Boolean): Boolean =
+        sendCommand(commandName, stillCurrent, mayWait = true)
+
+    private fun sendCommand(commandName: String, stillCurrent: () -> Boolean, mayWait: Boolean): Boolean {
         val command = DacpCommand.fromWireName(commandName) ?: return false
         val address = resolvedAddress ?: run {
             // The person wants the remote control now, so look for it again.
+            if (mayWait) waitForEndpoint(commandName, stillCurrent)
             startLookup()
             return false
         }
@@ -172,7 +187,13 @@ class DacpController(
                     Log.i(TAG, "DACP ${command.wirePath} -> ${send(address, port, request)}")
                 } catch (error: IOException) {
                     Log.w(TAG, "DACP command ${command.wirePath} failed", error)
-                    onEndpointFailed(generation)
+                    synchronized(this) {
+                        // Only a command that surely did not arrive may be sent again.
+                        if (mayWait && error is NotDeliveredException && generation == targetGeneration) {
+                            waitForEndpoint(commandName, stillCurrent)
+                        }
+                        onEndpointFailed(generation)
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -181,10 +202,20 @@ class DacpController(
         return true
     }
 
+    private fun waitForEndpoint(commandName: String, stillCurrent: () -> Boolean) {
+        waitingCommand = WaitingCommand(
+            commandName, SystemClock.elapsedRealtime() + WAITING_COMMAND_MS, stillCurrent
+        )
+    }
+
     /** A socket keeps the scope of an IPv6 link-local address. An HTTP URL cannot carry it. */
     private fun send(address: InetAddress, port: Int, request: String): String =
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
+            try {
+                socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
+            } catch (error: IOException) {
+                throw NotDeliveredException(error)
+            }
             socket.soTimeout = READ_TIMEOUT_MS
             socket.getOutputStream().apply {
                 write(request.toByteArray(Charsets.ISO_8859_1))
@@ -333,6 +364,12 @@ class DacpController(
         resolvedAddress = address
         resolvedPort = port
         if (available != canSendCommands()) onAvailabilityChanged()
+        if (!canSendCommands()) return
+        val waiting = waitingCommand ?: return
+        waitingCommand = null
+        if (SystemClock.elapsedRealtime() <= waiting.expiresAtMs) {
+            sendCommand(waiting.name, waiting.stillCurrent, mayWait = false)
+        }
     }
 
     private fun stopDiscovery() {

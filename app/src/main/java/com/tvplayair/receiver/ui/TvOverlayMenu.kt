@@ -60,7 +60,6 @@ import com.tvplayair.receiver.R
 import com.tvplayair.receiver.control.DacpCommand
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
-import com.tvplayair.receiver.video.seekTarget
 import com.tvplayair.receiver.video.timelineSeekStep
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -69,7 +68,6 @@ private val PanelText = Color(0xFFF2F2F2)
 private val SecondaryText = Color(0xFFC4C7CF)
 private val VideoControlsScrim =
     Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0x99000000), 1f to Color(0xF2000000))
-private const val SEEK_BUTTON_SEC = 10.0
 
 @Composable
 fun TvOverlayMenu(
@@ -110,7 +108,6 @@ fun TvOverlayMenu(
                             telemetry = direct,
                             onToggle = onVideoToggle,
                             onRemoteCommand = if (direct == null) onAudioCommand else onVideoCommand,
-                            seek = seek,
                             audioRunning = remote?.progress?.running,
                             onOpenMenu = onOpenMenu
                         )
@@ -173,10 +170,6 @@ private class SeekPreview(
 
     fun step(direction: Int) {
         timelineSeekStep(telemetry, direction, pendingSec)?.let(onPending)
-    }
-
-    fun skip(deltaSec: Double) {
-        seekTarget(telemetry, pendingSec, deltaSec)?.let(onPending)
     }
 
     fun seekTo(positionSec: Double) = onPending(positionSec)
@@ -304,7 +297,7 @@ private fun TvVideoControls(
                 }
             }
             if (telemetry.hasDuration) PlaybackTimeline(telemetry, seek)
-            TvPlaybackControls(telemetry, onToggle, onRemoteCommand = onRemoteCommand, seek = seek)
+            TvPlaybackControls(telemetry, onToggle, onRemoteCommand = onRemoteCommand)
         }
     }
 }
@@ -371,7 +364,6 @@ private fun TvPlaybackControls(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     onRemoteCommand: ((DacpCommand) -> Unit)? = null,
-    seek: SeekPreview? = null,
     audioRunning: Boolean? = null,
     onOpenMenu: (() -> Unit)? = null
 ) {
@@ -379,16 +371,10 @@ private fun TvPlaybackControls(
     val canToggle = telemetry != null || onRemoteCommand != null
     if (!canToggle && onOpenMenu == null) return
     LaunchedEffect(canToggle) { initialFocus.requestFocus() }
-    val canSkip = telemetry?.canSeek == true && telemetry.hasDuration && seek != null
     TvMediaControlGroup(modifier) {
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
                 onRemoteCommand(DacpCommand.PREVIOUS)
-            })
-        }
-        if (canSkip) {
-            TvMediaControl(R.drawable.ic_tv_replay_10, stringResource(R.string.video_back_10), {
-                seek?.skip(-SEEK_BUTTON_SEC)
             })
         }
         if (canToggle) {
@@ -406,11 +392,6 @@ private fun TvPlaybackControls(
                 modifier = Modifier.focusRequester(initialFocus),
                 primary = true
             )
-        }
-        if (canSkip) {
-            TvMediaControl(R.drawable.ic_tv_forward_10, stringResource(R.string.video_forward_10), {
-                seek?.skip(SEEK_BUTTON_SEC)
-            })
         }
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {

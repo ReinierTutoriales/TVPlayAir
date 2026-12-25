@@ -100,7 +100,7 @@ object RtpAudioPacketParser {
 
 internal class RaopRtpJitterBuffer(
     private val maxReorderWindow: Int = 48,
-    private val maxHoldPackets: Int = 12
+    private val maxHoldPackets: Int = 24
 ) {
     data class Packet(val payload: ByteArray, val rtpTimestamp: Long)
 

@@ -88,6 +88,8 @@ class Tv:
             while len(header) < 44 and self.recording:
                 header += file.read(44 - len(header))
                 time.sleep(0.02)
+            if len(header) < 44:
+                return  # Nothing opened the sound output of the TV.
             self.channels, self.rate = struct.unpack("<HI", header[22:28])
             file.seek(0, 2)
             file.seek(file.tell() // 4 * 4)
@@ -134,6 +136,8 @@ class Tv:
 
     def sounds(self):
         """The app heard in each window, as (time, name)."""
+        if not self.chunks:
+            return [(self.started, "silence"), (self.stopped, "silence")]
         rate = self.rate
         track = np.zeros(int((self.stopped - self.started + 1) * rate))
         cursor = 0
@@ -150,8 +154,8 @@ class Tv:
             # Small delays of this thread must not cut the sound into pieces.
             position = int((at - self.started) * rate) - len(piece)
             if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
-                # A TV without sound writes zeros first. Without them, the emulator itself fell behind.
-                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 100):cursor].any():
+                # A TV without sound writes zeros for a while first. Without them, the emulator itself fell behind.
+                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 20):cursor].any():
                     stalls.append((cursor / rate, position / rate))
                 cursor = max(0, position)
             piece = piece[:len(track) - cursor]
@@ -374,6 +378,8 @@ def main():
         shell("input keyevent KEYCODE_DPAD_UP")
         time.sleep(1)
         screenshot("video-controls")
+        shell("input keyevent KEYCODE_DPAD_RIGHT")
+        press("KEYCODE_DPAD_CENTER", "nextitem")
         seen = len(screens())
         check.step("the next video of the app comes 3 s later", next_item(lambda app: session["video"].play(app)),
                    "W", "W", within=8, hold=11)
@@ -401,6 +407,14 @@ def main():
 
         press("KEYCODE_MEDIA_NEXT", "nextitem")
         press("KEYCODE_MEDIA_PREVIOUS", "previtem")
+        # The buttons on the screen: previous, play and next.
+        shell("input keyevent KEYCODE_DPAD_RIGHT")
+        time.sleep(1)
+        screenshot("music-controls")
+        press("KEYCODE_DPAD_CENTER", "nextitem")
+        shell("input keyevent KEYCODE_DPAD_LEFT")
+        shell("input keyevent KEYCODE_DPAD_LEFT")
+        press("KEYCODE_DPAD_CENTER", "previtem")
         check.step("music B pauses", lambda: session["music"].flush(), "B", "silence")
         check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
         check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")
