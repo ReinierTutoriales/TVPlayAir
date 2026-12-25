@@ -113,6 +113,10 @@ jobs:
           image="system-images;android-${{ matrix.api }};android-tv;x86"
           sdkmanager --install "platform-tools" "emulator" "$image" > /dev/null
           echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p
+          # The emulator only trusts an adb key that exists before it boots.
+          mkdir -p ~/.android
+          test -f ~/.android/adbkey || adb keygen ~/.android/adbkey
+          adb start-server
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -memory 2048 > emulator.log 2>&1 &
           timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || {
