@@ -77,11 +77,12 @@ class MediaServer:
 def make_media(folder):
     folder.mkdir(parents=True, exist_ok=True)
 
-    def hls(name, color, hz, *codec):
+    def hls(name, color, hz, *codec, size="640x360", rate=25, seconds=180):
         subprocess.run([
             "ffmpeg", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "color=0x%02x%02x%02x:s=640x360:r=25" % COLORS[color],
-            "-f", "lavfi", "-i", f"sine=frequency={hz}", "-af", "volume=6dB", "-t", "180", *codec, "-g", "50",
+            "-f", "lavfi", "-i", "color=0x%02x%02x%02x:s=%s:r=%d" % (*COLORS[color], size, rate),
+            "-f", "lavfi", "-i", f"sine=frequency={hz}", "-af", "volume=6dB", "-t", str(seconds), *codec,
+            "-g", str(rate * SEGMENT),
             "-c:a", "aac", "-f", "hls", "-hls_time", str(SEGMENT), "-hls_playlist_type", "vod",
             "-hls_segment_filename", str(folder / f"{name}%d.ts"), str(folder / f"{name}.m3u8"),
         ], check=True)
@@ -89,9 +90,9 @@ def make_media(folder):
     h264 = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
     hls("blue", "blue", 660, *h264)
     hls("yellow", "yellow", 550, *h264)
-    # The playlist promises plain HEVC, but the stream uses a profile that TV decoders reject.
-    hls("odd", "yellow", 550, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
-        "-pix_fmt", "yuv444p12le")
+    # The playlist promises HEVC of 640x360, but the picture is larger than the decoder accepts.
+    hls("odd", "magenta", 550, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+        "-pix_fmt", "yuv420p", size="8192x4320", rate=2, seconds=8)
     (folder / "rejected.m3u8").write_text(
         "#EXTM3U\n"
         '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="hvc1.1.6.L93.B0,mp4a.40.2"\nodd.m3u8\n'
@@ -140,6 +141,7 @@ def main():
     parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
     parser.add_argument("--part", choices=("music", "video"), required=True)
     options = parser.parse_args()
+    options.out.mkdir(parents=True, exist_ok=True)
     media = options.out / "media"
     if options.part == "video":
         make_media(media)
@@ -265,7 +267,7 @@ def main():
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
     print("\n".join([line for line in log.splitlines() if re.search(
-        r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|c2\.|MediaCodec.*rror", line)][-260:]))
+        r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe", line)][:400]))
     sys.exit(1 if failures else 0)
 
 
