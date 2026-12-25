@@ -2,13 +2,15 @@
 """Changes between apps on a simulated iPhone and checks what an Android TV emulator shows and plays.
 
 Usage: check_app_switching.py app.apk output-directory
-Start the emulator with its sound on the PulseAudio sink "tv". Needs ffmpeg, parec, numpy and cryptography.
+Start the emulator with QEMU_AUDIO_DRV=wav and QEMU_WAV_PATH set to the --sound file.
+Needs ffmpeg, numpy and cryptography.
 Each app has its own color and tone, so every moment of the picture and the sound names the app it comes from.
 """
 import argparse
 import functools
 import http.server
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -20,7 +22,6 @@ import numpy as np
 from fake_iphone import App, Music, Phone, Video
 
 PACKAGE = "com.tvplayair.receiver"
-SOUND_RATE = 16_000
 WINDOW = 0.1
 COLORS = {"red": (224, 40, 40), "green": (30, 170, 60), "blue": (40, 60, 230), "yellow": (230, 200, 30),
           "magenta": (210, 40, 200)}
@@ -66,24 +67,31 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
 class Tv:
     """Records the picture and the sound of the emulator with the time of each sample."""
 
-    def __init__(self, apps):
+    def __init__(self, apps, sound):
         self.apps = apps
         self.pictures = []
         self.recording = True
-        self.sound = subprocess.Popen(
-            ["parec", "-d", "tv.monitor", "--format=s16le", f"--rate={SOUND_RATE}", "--channels=1",
-             "--latency-msec=20"], stdout=subprocess.PIPE
-        )
-        self.samples = bytearray()
-        self.sound_ends_at = 0.0
+        self.sound = sound
+        self.chunks = []
+        self.started = time.monotonic()
         self.threads = [threading.Thread(target=target, daemon=True) for target in (self._listen, self._watch)]
         for thread in self.threads:
             thread.start()
 
     def _listen(self):
-        while chunk := self.sound.stdout.read(640):
-            self.samples += chunk
-            self.sound_ends_at = time.monotonic()
+        # The emulator writes nothing while the TV is silent, so the time comes from each new piece.
+        with open(self.sound, "rb") as file:
+            header = b""
+            while len(header) < 44 and self.recording:
+                header += file.read(44 - len(header))
+                time.sleep(0.02)
+            self.channels, self.rate = struct.unpack("<HI", header[22:28])
+            file.seek(0, 2)
+            file.seek(file.tell() // 4 * 4)
+            while self.recording:
+                if chunk := file.read():
+                    self.chunks.append((time.monotonic(), chunk))
+                time.sleep(0.02)
 
     def _watch(self):
         while self.recording:
@@ -109,23 +117,39 @@ class Tv:
 
     def stop(self):
         self.recording = False
-        time.sleep(1)
-        self.sound.terminate()
+        for thread in self.threads:
+            thread.join(5)
+        self.stopped = time.monotonic()
 
     def sounds(self):
         """The app heard in each window, as (time, name)."""
-        data = np.frombuffer(bytes(self.samples[:len(self.samples) // 2 * 2]), "<i2").astype(float)
-        size = int(SOUND_RATE * WINDOW)
-        windows = data[:len(data) // size * size].reshape(-1, size) * np.hanning(size)
-        begins_at = self.sound_ends_at - len(data) / SOUND_RATE
-        steps = np.arange(size) / SOUND_RATE
+        rate = self.rate
+        track = np.zeros(int((self.stopped - self.started + 1) * rate))
+        cursor = 0
+        joined = b"".join(chunk for _, chunk in self.chunks)
+        frame = 2 * self.channels
+        read = done = 0
+        for at, chunk in self.chunks:
+            read += len(chunk)
+            piece = np.frombuffer(joined[done * frame:read // frame * frame], "<i2")[::self.channels]
+            done = read // frame
+            # Small delays of this thread must not cut the sound into pieces.
+            position = int((at - self.started) * rate) - len(piece)
+            if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
+                cursor = max(0, position)
+            piece = piece[:len(track) - cursor]
+            track[cursor:cursor + len(piece)] = piece
+            cursor += len(piece)
+        size = int(rate * WINDOW)
+        windows = track[:len(track) // size * size].reshape(-1, size) * np.hanning(size)
+        steps = np.arange(size) / rate
         level = np.stack([
             np.abs(windows @ np.exp(-2j * np.pi * app.hz * steps)) / size for app in self.apps
         ], axis=1)
         result = []
         for index, values in enumerate(level):
             best = int(values.argmax())
-            result.append((begins_at + index * WINDOW, self.apps[best].name if values[best] > 100 else "silence"))
+            result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 100 else "silence"))
         return result
 
 
@@ -212,6 +236,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("apk")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
     parser.add_argument("--idle", type=float, default=95, help="Seconds that the locked phone stays silent")
     parser.add_argument("--scale", type=float, default=1.0, help="Multiplies the time limits on a slow computer")
     options = parser.parse_args()
@@ -256,7 +281,7 @@ def main():
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(12)
 
-    tv = Tv(apps)
+    tv = Tv(apps, options.sound)
     check = Check(tv, options.scale)
     session = {}
 
@@ -324,6 +349,8 @@ def main():
         check.step("the old connection ends late", old.end, "A", "A", within=1)
         check.step("the phone disconnects without saying so",
                    lambda: session.pop("music").end(teardown=False), "standby", "silence")
+    except (OSError, RuntimeError) as error:
+        check.expect("the TV answers the phone", False, str(error))
     finally:
         tv.stop()
         (options.out / "logcat.txt").write_bytes(adb("logcat", "-d", "-v", "time"))
