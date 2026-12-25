@@ -9,6 +9,7 @@ Each app has its own color and tone, so every moment of the picture and the soun
 import argparse
 import functools
 import http.server
+import os
 import re
 import struct
 import subprocess
@@ -89,6 +90,9 @@ class Tv:
             file.seek(0, 2)
             file.seek(file.tell() // 4 * 4)
             while self.recording:
+                # The emulator starts the file again when it opens its sound output again.
+                if os.fstat(file.fileno()).st_size < file.tell():
+                    file.seek(44)
                 if chunk := file.read():
                     self.chunks.append((time.monotonic(), chunk))
                 time.sleep(0.02)
@@ -108,11 +112,14 @@ class Tv:
             self.pictures.append((at, self._picture(color), tuple(int(value) for value in color)))
 
     def _picture(self, color):
-        for app in self.apps:
-            if app.color in COLORS and np.abs(color - COLORS[app.color]).max() < 45:
-                return app.name
         if color.max() < 28:
             return "standby"
+        # The controls darken a video but keep its hue.
+        for app in self.apps:
+            if app.color in COLORS:
+                expected = np.array(COLORS[app.color])
+                if np.abs(color / color.max() - expected / expected.max()).max() < 0.2:
+                    return app.name
         return "no cover" if color.max() < 80 else "other"
 
     def stop(self):
@@ -127,6 +134,8 @@ class Tv:
         track = np.zeros(int((self.stopped - self.started + 1) * rate))
         cursor = 0
         joined = b"".join(chunk for _, chunk in self.chunks)
+        peak = np.abs(np.frombuffer(joined[:len(joined) // 2 * 2], "<i2").astype(int)).max(initial=0)
+        print(f"Recorded sound: {len(joined)} bytes, {rate} Hz, {self.channels} channels, peak {peak}")
         frame = 2 * self.channels
         read = done = 0
         for at, chunk in self.chunks:
