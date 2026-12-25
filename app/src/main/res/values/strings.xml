@@ -52,11 +52,8 @@
     <string name="settings_diagnostics">Estado</string>
     <string name="settings_status">AirPlay</string>
     <string name="settings_network">Red</string>
-    <string name="standby_step_network">Conecta el móvil a esta red</string>
-    <string name="standby_step_airplay">Toca AirPlay</string>
-    <string name="standby_step_airplay_detail">En el vídeo o la música que estés reproduciendo</string>
-    <string name="standby_step_choose">Elige este televisor</string>
     <string name="standby_no_network">Sin conexión</string>
-    <string name="standby_settings_hint">Pulsa OK para abrir los ajustes</string>
-    <string name="standby_access_hint">Falta un permiso para abrirse sola. Pulsa OK y activa «Abrir al recibir vídeo o música».</string>
+    <string name="standby_help">En tu iPhone, iPad o Mac, toca AirPlay y elige este nombre.</string>
+    <string name="standby_auto_open">Abrir al recibir</string>
+    <string name="standby_settings_detail">Inicio, permisos, audio y red</string>
 </resources>

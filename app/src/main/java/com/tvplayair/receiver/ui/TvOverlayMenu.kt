@@ -136,7 +136,9 @@ fun TvOverlayMenu(
             state.showingVideoControls -> {
                 state.videoControls?.let { TvVideoControls(it, onVideoToggle, onSeekTo, onPlaybackInteraction) }
             }
-            state.showStandby && !state.projectionHome -> TvStandbyScreen(state, interactive, onOpenMenu)
+            state.showStandby && !state.projectionHome -> TvStandbyScreen(
+                state, interactive, onCycleReceiverName, onToggleAutoOpenVisual, onOpenMenu
+            )
         }
         if (state.showingVideoLoading) VideoLoading(Modifier.align(Alignment.Center))
         if (state.visible) {
