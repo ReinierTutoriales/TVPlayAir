@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Glow
@@ -131,10 +132,6 @@ private fun StatusLine(state: TvOverlayState) {
             color = Color.White,
             style = MaterialTheme.typography.titleMedium
         )
-        Icon(
-            painterResource(R.drawable.ic_tv_wifi), contentDescription = null,
-            modifier = Modifier.size(20.dp), tint = Muted
-        )
         Text(
             state.network ?: stringResource(R.string.standby_no_network),
             color = Muted,
@@ -167,6 +164,7 @@ private fun StandbyCard(
             pressedContentColor = scheme.inverseOnSurface
         ),
         scale = CardDefaults.scale(focusedScale = 1.05f),
+        border = CardDefaults.border(focusedBorder = Border.None),
         glow = CardDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.25f), 12.dp))
     ) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
