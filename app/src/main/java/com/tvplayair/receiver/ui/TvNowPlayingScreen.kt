@@ -3,7 +3,6 @@ package com.tvplayair.receiver.ui
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,14 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -61,71 +57,83 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val SecondaryText = Color.White.copy(alpha = 0.78f)
+private val NoCoverBackdrop = Brush.verticalGradient(listOf(Color(0xFF20242F), Color(0xFF0A0B0F)))
+private val NoCover = Brush.linearGradient(listOf(Color(0xFF343A4A), Color(0xFF1D212B)))
 private const val COVER_FADE_MS = 450
 
+/** The blurred cover fills the screen. The sharp one is on the left and everything else on the right. */
 @Composable
 internal fun TvNowPlayingScreen(
     title: String?,
     artist: String?,
+    album: String?,
     artwork: ByteArray?,
     progress: RaopProgress?,
     controls: @Composable () -> Unit
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val coverSize = minOf(maxWidth * 0.36f, maxHeight * 0.56f, 400.dp)
+    BoxWithConstraints(Modifier.fillMaxSize().background(NoCoverBackdrop)) {
+        val coverSize = minOf(maxWidth * 0.36f, maxHeight * 0.62f)
         val cover = rememberUniformArtwork(artwork, coverSize)
-        val backdrop by animateColorAsState(
-            cover?.color ?: Color(NO_COVER_COLOR), tween(COVER_FADE_MS), label = "backdrop"
-        )
-        val compact = maxHeight < 360.dp || maxWidth < 640.dp
-
-        Column(
-            modifier = Modifier.fillMaxSize()
-                .drawBehind { drawRect(Brush.verticalGradient(listOf(backdrop, lerp(backdrop, Color.Black, 0.85f)))) }
-                .padding(horizontal = maxWidth * 0.06f, vertical = maxHeight * 0.06f),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 18.dp)
+        Crossfade(cover?.backdrop, animationSpec = tween(COVER_FADE_MS), label = "backdrop") { backdrop ->
+            if (backdrop != null) {
+                Image(
+                    bitmap = backdrop,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = maxWidth * 0.07f, vertical = maxHeight * 0.06f),
+            horizontalArrangement = Arrangement.spacedBy(maxWidth * 0.05f),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 36.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                AlbumCover(cover, coverSize)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlbumCover(cover, coverSize)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title ?: stringResource(R.string.audio_airplay),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                artist?.let {
                     Text(
-                        text = title ?: stringResource(R.string.audio_airplay),
-                        style = if (compact) MaterialTheme.typography.headlineMedium
-                            else MaterialTheme.typography.displayMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 2,
+                        text = it,
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    artist?.let {
-                        Text(
-                            text = it,
-                            color = SecondaryText,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
+                album?.takeIf { it != title && it != artist }?.let {
+                    Text(
+                        text = it,
+                        modifier = Modifier.padding(top = 4.dp),
+                        color = SecondaryText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (progress != null) AudioProgress(progress, Modifier.padding(top = 24.dp))
+                // Keep the space so the text does not move when the settings open.
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 68.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) { controls() }
             }
-            if (progress != null) AudioProgress(progress)
-            // Keep the space so the cover does not move when the settings open.
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) { controls() }
         }
     }
 }
 
 /** The sender owns the position of its music, so this line is not focusable. */
 @Composable
-private fun AudioProgress(progress: RaopProgress) {
+private fun AudioProgress(progress: RaopProgress, modifier: Modifier) {
     var positionMs by remember(progress) {
         mutableLongStateOf(progress.positionAt(SystemClock.elapsedRealtime()))
     }
@@ -135,18 +143,18 @@ private fun AudioProgress(progress: RaopProgress) {
             positionMs = progress.positionAt(SystemClock.elapsedRealtime())
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(5.dp)) {
             val y = size.height / 2
             val end = size.width - y
             val x = y + (end - y) * positionMs / progress.durationMs
-            drawLine(Color.White.copy(alpha = 0.3f), Offset(y, y), Offset(end, y), size.height, StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.25f), Offset(y, y), Offset(end, y), size.height, StrokeCap.Round)
             drawLine(Color.White, Offset(y, y), Offset(x, y), size.height, StrokeCap.Round)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             val style = MaterialTheme.typography.labelLarge
-            Text(playbackTime(positionMs / 1_000L), color = Color.White, style = style)
-            Text(playbackTime(progress.durationMs / 1_000L), color = SecondaryText, style = style)
+            Text(playbackTime(positionMs / 1_000L), color = SecondaryText, style = style)
+            Text("-" + playbackTime((progress.durationMs - positionMs) / 1_000L), color = SecondaryText, style = style)
         }
     }
 }
@@ -172,11 +180,11 @@ internal fun rememberUniformArtwork(artwork: ByteArray?, coverSize: Dp): Uniform
 
 @Composable
 internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
-    val shape = RoundedCornerShape(size * 0.03f)
+    val shape = RoundedCornerShape(size * 0.04f)
     val coverPixels = with(LocalDensity.current) { size.toPx() }
     Crossfade(
         targetState = cover,
-        modifier = Modifier.size(size).shadow(size * 0.07f, shape).clip(shape).background(Color.Black.copy(alpha = 0.3f)),
+        modifier = Modifier.size(size).shadow(size * 0.07f, shape).clip(shape).background(NoCover),
         animationSpec = tween(COVER_FADE_MS),
         label = "cover"
     ) { shown ->
@@ -208,9 +216,8 @@ private const val MAX_COVER_UPSCALE = 2.5f
 @Composable
 internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
-        modifier = modifier.background(Color.Black.copy(alpha = 0.42f), CircleShape)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) { content() }
 }
@@ -225,15 +232,15 @@ internal fun TvMediaControl(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(if (primary) 64.dp else 52.dp)
+        modifier = modifier.size(if (primary) 60.dp else 48.dp)
             .semantics { contentDescription = label },
         colors = IconButtonDefaults.colors(
-            containerColor = if (primary) Color.White.copy(alpha = 0.2f) else Color.Transparent,
+            containerColor = Color.White.copy(alpha = 0.16f),
             contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black
         )
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 36.dp else 28.dp))
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 34.dp else 26.dp))
     }
 }

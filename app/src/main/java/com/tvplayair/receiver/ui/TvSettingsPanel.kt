@@ -67,7 +67,7 @@ internal fun TvSettingsPanel(
     }
     Box(Modifier.fillMaxSize().background(PanelScrim), contentAlignment = Alignment.CenterEnd) {
         Column(
-            modifier = Modifier.width(400.dp).fillMaxHeight()
+            modifier = Modifier.width(420.dp).fillMaxHeight()
                 .graphicsLayer { translationX = hidden.value * size.width }
                 .background(MaterialTheme.colorScheme.surface)
                 .verticalScroll(rememberScrollState())
@@ -85,7 +85,7 @@ internal fun TvSettingsPanel(
             SettingsItem(
                 icon = R.drawable.ic_tv_tv,
                 title = stringResource(R.string.settings_name),
-                detail = state.receiverName,
+                detail = stringResource(R.string.settings_name_detail, state.receiverName),
                 onClick = onCycleReceiverName,
                 modifier = Modifier.focusRequester(firstItem)
             )
@@ -104,14 +104,6 @@ internal fun TvSettingsPanel(
                 ),
                 onClick = onRequestBackgroundAccess
             )
-            state.lastReceiverExit?.let { exit ->
-                SettingsItem(
-                    icon = R.drawable.ic_tv_power,
-                    title = stringResource(R.string.settings_last_exit),
-                    detail = exit,
-                    onClick = {}
-                )
-            }
             if (state.overlayAccessGranted) {
                 SettingsItem(
                     icon = R.drawable.ic_tv_open,
@@ -170,6 +162,27 @@ internal fun TvSettingsPanel(
                     true
                 }
             )
+            SettingsHeader(R.string.settings_diagnostics)
+            SettingsItem(
+                icon = R.drawable.ic_tv_airplay,
+                title = stringResource(R.string.settings_status),
+                detail = stringResource(state.standbyStatusText),
+                onClick = {}
+            )
+            SettingsItem(
+                icon = R.drawable.ic_tv_wifi,
+                title = stringResource(R.string.settings_network),
+                detail = state.network ?: stringResource(R.string.standby_no_network),
+                onClick = {}
+            )
+            state.lastReceiverExit?.let { exit ->
+                SettingsItem(
+                    icon = R.drawable.ic_tv_power,
+                    title = stringResource(R.string.settings_last_exit),
+                    detail = exit,
+                    onClick = {}
+                )
+            }
         }
     }
 }
@@ -180,7 +193,7 @@ private fun SettingsHeader(title: Int) {
         text = stringResource(title),
         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 

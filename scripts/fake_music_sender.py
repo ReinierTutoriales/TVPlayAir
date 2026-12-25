@@ -10,6 +10,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--host", default="127.0.0.1")
 parser.add_argument("--port", type=int, default=5000)
 parser.add_argument("--seconds", type=float, default=30)
+parser.add_argument("--title", default="Prueba de controles")
+parser.add_argument("--artist", default="TVPlayAir")
+parser.add_argument("--artwork", help="JPEG file to send as the cover")
 options = parser.parse_args()
 
 uri = "rtsp://127.0.0.1/1"
@@ -25,7 +28,7 @@ def dmap(code, body):
     return code + struct.pack(">I", len(body)) + body
 
 
-track = dmap(b"mlit", dmap(b"minm", b"Prueba de controles") + dmap(b"asar", b"TVPlayAir"))
+track = dmap(b"mlit", dmap(b"minm", options.title.encode()) + dmap(b"asar", options.artist.encode()))
 connection = socket.create_connection((options.host, options.port), 10)
 connection.settimeout(10)
 reader = connection.makefile("rb")
@@ -57,5 +60,10 @@ request("ANNOUNCE", {"Content-Type": "application/sdp"}, sdp)
 request("SETUP", {"Transport": "RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=6001;timing_port=6002"})
 request("RECORD", {"Range": "npt=0-", "Session": "1", "RTP-Info": "seq=1;rtptime=1"})
 request("SET_PARAMETER", {"Content-Type": "application/x-dmap-tagged", "RTP-Info": "rtptime=1"}, track)
+# 44,100 units per second: the first minute of a song of almost four.
+request("SET_PARAMETER", {"Content-Type": "text/parameters"}, b"progress: 1/2646001/10143001\r\n")
+if options.artwork:
+    with open(options.artwork, "rb") as cover:
+        request("SET_PARAMETER", {"Content-Type": "image/jpeg", "RTP-Info": "rtptime=1"}, cover.read())
 time.sleep(options.seconds)
 request("TEARDOWN")

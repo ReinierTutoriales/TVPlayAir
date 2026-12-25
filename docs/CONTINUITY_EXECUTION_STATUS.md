@@ -262,7 +262,7 @@ Para detectar un iPhone que sale de la red se usa TCP keepalive (unos 3 minutos)
 | Un elemento con nombres vacíos dejaba el título anterior | Sustituye al anterior |
 | Varias carátulas seguidas podían llenar el búfer de Binder y perder la nueva | Viajan por `SharedMemory` |
 
-La pantalla usa el color principal de la carátula como fondo y muestra portada, título, artista, progreso y controles. El progreso es el que envía el iPhone (`progress:`) y se detiene con `FLUSH`.
+La pantalla usa la carátula desenfocada como fondo y muestra portada, título, artista, progreso y controles. El progreso es el que envía el iPhone (`progress:`) y se detiene con `FLUSH`.
 
 ## Segundo plano y controles de música, 2026-12-25
 
@@ -286,3 +286,16 @@ Ajustes muestra el motivo del último cierre del receptor (Android 11 o posterio
 Anterior y siguiente dependían de que NSD encontrase el servicio DACP del iPhone. Si fallaba, los botones se ocultaban. Ahora se muestran siempre y el receptor pregunta además el puerto directamente al emisor (mDNS unidifusión), con reintentos. Si el emisor no ofrece control, la pantalla lo indica al pulsar.
 
 `scripts/check_background_availability.sh` comprueba estos casos en un TV o emulador y se ejecuta en CI.
+
+## Interfaz de TV, 2026-12-25
+
+**Implementado**, comprobado en el emulador de Android TV 14 con `scripts/capture_screens.sh`; validación en el TV **pendiente**. Usa los componentes oficiales de Google para TV (`androidx.tv:tv-material` 1.1.0) y su cuadrícula de tres tarjetas.
+
+| Pantalla | Cambio |
+|---|---|
+| Inicio | Nombre que se elige en el iPhone, estado, red e IP. Tres tarjetas: nombre, abrir al recibir y ajustes. Si falta el permiso para abrirse sola, el foco empieza en su tarjeta |
+| Música | Carátula nítida sobre su versión desenfocada, tiempo restante y botón de pausa o reproducción según el estado real |
+| Vídeo | Título solo si se conoce, tiempo restante y controles sin recuadro |
+| Ajustes | Colores neutros y sección Estado con AirPlay, red y último cierre |
+
+El fondo desenfocado se calcula por software, así que funciona desde Android 10, y su brillo se limita para que el texto blanco mantenga un contraste de al menos 4,5:1.

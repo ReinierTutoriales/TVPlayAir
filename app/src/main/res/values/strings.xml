@@ -6,14 +6,13 @@
     <string name="audio_play_pause">Reproducir o pausar</string>
     <string name="audio_next">Pista siguiente</string>
     <string name="video_timeline">Posición de reproducción</string>
-    <string name="video_playback">Reproducción de vídeo</string>
     <string name="video_loading">Cargando…</string>
     <string name="video_pause">Pausar</string>
     <string name="video_play">Reproducir</string>
     <string name="receiver_starting">Iniciando receptor…</string>
-    <string name="receiver_airplay_ready">Selecciona este receptor desde AirPlay.</string>
-    <string name="receiver_unavailable">Receptor no disponible.</string>
-    <string name="receiver_network_unavailable">Red no disponible. Comprueba la conexión.</string>
+    <string name="receiver_airplay_ready">Listo para recibir vídeo y música</string>
+    <string name="receiver_unavailable">Receptor no disponible</string>
+    <string name="receiver_network_unavailable">Sin conexión de red</string>
     <string name="receiver_connected">Dispositivo conectado</string>
     <string name="receiver_auto_open">Abrir al recibir vídeo o música</string>
     <string name="receiver_overlay_request">Activa TVPlayAir en esta lista para que se abra sola al recibir vídeo o música.</string>
@@ -49,5 +48,12 @@
     <string name="settings_offset">Desfase de audio</string>
     <string name="settings_offset_value">%1$d ms</string>
     <string name="settings_offset_help">Izquierda y derecha ajustan. Pulsa para volver a 0.</string>
-    <string name="standby_help">En el iPhone, abre un vídeo o música, toca AirPlay y elige este televisor.</string>
+    <string name="settings_name_detail">%1$s. Pulsa para cambiarlo.</string>
+    <string name="settings_diagnostics">Estado</string>
+    <string name="settings_status">AirPlay</string>
+    <string name="settings_network">Red</string>
+    <string name="standby_no_network">Sin conexión</string>
+    <string name="standby_help">En tu iPhone, iPad o Mac, toca AirPlay y elige este nombre.</string>
+    <string name="standby_auto_open">Abrir al recibir</string>
+    <string name="standby_settings_detail">Inicio, permisos, audio y red</string>
 </resources>
