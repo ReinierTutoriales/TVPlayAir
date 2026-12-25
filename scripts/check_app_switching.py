@@ -158,7 +158,8 @@ class Tv:
         result = []
         for index, values in enumerate(level):
             best = int(values.argmax())
-            result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 100 else "silence"))
+            # The emulator starts with a low volume, where a tone has a peak of about 90. Silence is exactly 0.
+            result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 5 else "silence"))
         return result
 
 
