@@ -1,0 +1,37 @@
+name: Switch preview
+on:
+  push:
+    branches: [feat/stream-quality]
+permissions:
+  contents: read
+jobs:
+  switching:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: {fail-fast: false, matrix: {n: [1, 2]}}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.3.0
+        with: {distribution: temurin, java-version: "17"}
+      - uses: android-actions/setup-android@v4.0.4
+        with: {packages: ""}
+      - run: |
+          image="system-images;android-34;android-tv;x86"
+          (sudo apt-get update; sudo apt-get install -y ffmpeg python3-numpy python3-cryptography) > apt.log 2>&1 &
+          sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0" "ndk;30.0.16248370" "cmake;4.1.2" "platform-tools" "emulator" "$image" > /dev/null
+          wait; tail -2 apt.log
+          sudo chmod 666 /dev/kvm
+          mkdir -p ~/.android; adb keygen ~/.android/adbkey; adb start-server
+          echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p
+      - uses: gradle/actions/setup-gradle@v6.4.1
+      - run: bash ./gradlew --no-daemon :app:assembleDebug
+      - run: |
+          export QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=$PWD/tv.wav
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 3 > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 5
+          /usr/bin/python3 scripts/check_app_switching.py app/build/outputs/apk/debug/app-debug.apk out --sound tv.wav --idle 45
+      - if: always()
+        run: |
+          grep -E "TVPlayAirDiag|FATAL|AndroidRuntime|DacpController" out/logcat.txt | tail -400
+          for f in out/*.png; do echo "IMG $f"; ffmpeg -loglevel error -i "$f" -vf scale=1280:-1 -q:v 5 -f mjpeg - | base64 -w 3000; echo "END"; done

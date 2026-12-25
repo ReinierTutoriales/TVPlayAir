@@ -380,11 +380,16 @@ private fun TvPlaybackControls(
     if (!canToggle && onOpenMenu == null) return
     LaunchedEffect(canToggle) { initialFocus.requestFocus() }
     val canSkip = telemetry?.canSeek == true && telemetry.hasDuration && seek != null
+    // The phone owns the position of its music. The TV can only ask it to wind while the key is down.
+    fun windThroughSong(command: DacpCommand): HoldAction? =
+        onRemoteCommand?.takeIf { telemetry == null }?.let { send ->
+            HoldAction(onStart = { send(command) }, onEnd = { send(DacpCommand.PLAY_RESUME) })
+        }
     TvMediaControlGroup(modifier) {
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
                 onRemoteCommand(DacpCommand.PREVIOUS)
-            })
+            }, hold = windThroughSong(DacpCommand.BEGIN_REW))
         }
         if (canSkip) {
             TvMediaControl(R.drawable.ic_tv_replay_10, stringResource(R.string.video_back_10), {
@@ -415,7 +420,7 @@ private fun TvPlaybackControls(
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {
                 onRemoteCommand(DacpCommand.NEXT)
-            })
+            }, hold = windThroughSong(DacpCommand.BEGIN_FF))
         }
         if (onOpenMenu != null) {
             TvMediaControl(

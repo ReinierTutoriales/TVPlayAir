@@ -143,13 +143,13 @@ bool OboeConsumer::openAndStartLocked() {
 
     const int32_t framesPerBurst = newStream->getFramesPerBurst();
     if (framesPerBurst > 0) {
-        const auto bufResult = newStream->setBufferSizeInFrames(framesPerBurst * 2);
+        const auto bufResult = newStream->setBufferSizeInFrames(framesPerBurst * 4);
         if (!bufResult) {
             __android_log_print(
                 ANDROID_LOG_WARN,
                 kLogTag,
                 "setBufferSizeInFrames(%d) failed: %s",
-                framesPerBurst * 2,
+                framesPerBurst * 4,
                 oboe::convertToText(bufResult.error()));
         }
     }

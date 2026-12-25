@@ -401,6 +401,15 @@ def main():
 
         press("KEYCODE_MEDIA_NEXT", "nextitem")
         press("KEYCODE_MEDIA_PREVIOUS", "previtem")
+        # The buttons on the screen: next to play and pause, held to wind through the song.
+        shell("input keyevent KEYCODE_DPAD_RIGHT")
+        time.sleep(1)
+        screenshot("music-controls")
+        press("KEYCODE_DPAD_CENTER", "nextitem")
+        press("--longpress KEYCODE_DPAD_CENTER", "beginff")
+        check.expect("the phone stops winding when the button is released",
+                     remote.commands[-1][0] == "playresume" and remote.commands[-2][0] == "beginff",
+                     str(remote.commands[-3:]))
         check.step("music B pauses", lambda: session["music"].flush(), "B", "silence")
         check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
         check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")

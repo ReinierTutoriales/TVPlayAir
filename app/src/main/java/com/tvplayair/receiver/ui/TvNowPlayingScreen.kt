@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -123,7 +128,7 @@ internal fun TvNowPlayingScreen(
                 if (progress != null) AudioProgress(progress, Modifier.padding(top = 24.dp))
                 // Keep the space so the text does not move when the settings open.
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 68.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 80.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) { controls() }
             }
@@ -217,10 +222,13 @@ private const val MAX_COVER_UPSCALE = 2.5f
 internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) { content() }
 }
+
+/** What a button does while its key stays pressed. */
+internal class HoldAction(val onStart: () -> Unit, val onEnd: () -> Unit)
 
 @Composable
 internal fun TvMediaControl(
@@ -228,11 +236,32 @@ internal fun TvMediaControl(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    primary: Boolean = false
+    primary: Boolean = false,
+    hold: HoldAction? = null
 ) {
+    var held by remember { mutableStateOf(false) }
+    val release = {
+        if (held) {
+            held = false
+            hold?.onEnd?.invoke()
+        }
+    }
+    val currentRelease by rememberUpdatedState(release)
+    // Without its button nobody would tell the sender that the key is up.
+    DisposableEffect(Unit) { onDispose { currentRelease() } }
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(if (primary) 60.dp else 48.dp)
+        onLongClick = hold?.let { action ->
+            {
+                held = true
+                action.onStart()
+            }
+        },
+        modifier = modifier.size(if (primary) 72.dp else 56.dp)
+            .onPreviewKeyEvent {
+                if (it.type == KeyEventType.KeyUp) release()
+                false
+            }
             .semantics { contentDescription = label },
         colors = IconButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.16f),
@@ -241,6 +270,6 @@ internal fun TvMediaControl(
             focusedContentColor = Color.Black
         )
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 34.dp else 26.dp))
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 40.dp else 30.dp))
     }
 }

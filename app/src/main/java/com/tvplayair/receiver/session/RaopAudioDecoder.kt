@@ -7,6 +7,11 @@ import android.media.MediaFormat
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class RaopAudioCodec {
     PCM_L16_48K,
@@ -17,8 +22,10 @@ enum class RaopAudioCodec {
 }
 
 /**
- * Allocation-free stereo 16-bit PCM resampler (e.g. 44.1 kHz -> 48 kHz)
- * normalizing incoming RAOP audio to the fixed 48 kHz Oboe ring format.
+ * Stereo 16-bit PCM resampler (e.g. 44.1 kHz -> 48 kHz) normalizing incoming RAOP audio to the
+ * fixed 48 kHz Oboe ring format. A windowed-sinc filter keeps the treble free of the distortion that
+ * interpolating between neighbouring samples adds. The output is [DELAY_FRAMES] input frames late.
+ * It allocates only when the source rate changes.
  */
 internal class PcmResampler {
     companion object {
@@ -30,27 +37,65 @@ internal class PcmResampler {
         private const val PPM_SCALE = 1_000_000L
         private const val INPUT_FRAME_INTERVAL = TARGET_SAMPLE_RATE * PPM_SCALE
 
+        private const val TAPS = 64
+        private const val HALF = TAPS / 2
+        internal const val DELAY_FRAMES = HALF - 1
+        private const val PHASES = 256
+        private const val KAISER_BETA = 7.0
+        // Passes up to 19.5 kHz of a 44.1 kHz source.
+        private const val CUTOFF = 0.952
+
+        /** The ring holds about two seconds. Its normal level is the prebuffer, near 12 %. */
         internal fun computeDriftPpm(fillPercent: Int): Int = when (fillPercent) {
             in 0..3 -> DRIFT_STEP_PPM
-            in 40..100 -> -DRIFT_STEP_PPM
+            in 24..100 -> -DRIFT_STEP_PPM
             else -> 0
+        }
+
+        /** One row of weights for each position between two input frames. */
+        private fun filter(srcRate: Int): FloatArray {
+            val cutoff = CUTOFF * minOf(1.0, TARGET_SAMPLE_RATE.toDouble() / srcRate)
+            val table = FloatArray((PHASES + 1) * TAPS)
+            val row = DoubleArray(TAPS)
+            for (phase in 0..PHASES) {
+                for (tap in 0 until TAPS) {
+                    val distance = tap - DELAY_FRAMES - phase.toDouble() / PHASES
+                    val x = PI * cutoff * distance
+                    val sinc = if (abs(x) < 1e-9) 1.0 else sin(x) / x
+                    val edge = (distance / HALF).coerceIn(-1.0, 1.0)
+                    row[tap] = sinc * besselI0(KAISER_BETA * sqrt(1.0 - edge * edge))
+                }
+                val sum = row.sum()
+                for (tap in 0 until TAPS) table[phase * TAPS + tap] = (row[tap] / sum).toFloat()
+            }
+            return table
+        }
+
+        private fun besselI0(x: Double): Double {
+            var term = 1.0
+            var sum = 1.0
+            var k = 1
+            while (term > sum * 1e-12) {
+                term *= (x / (2 * k)) * (x / (2 * k))
+                sum += term
+                k++
+            }
+            return sum
         }
     }
 
-    private var prev2Left = 0
-    private var prev2Right = 0
-    private var previousLeft = 0
-    private var previousRight = 0
-    // Position of the next output sample relative to the previous input frame.
+    private var weights = FloatArray(0)
+    private var weightsRate = 0
+    // The last TAPS frames, written twice so that they can always be read in one piece.
+    private val history = FloatArray(TAPS * 2 * CHANNELS)
+    private var oldest = 0
+    // Position of the next output sample between two input frames.
     // Fixed-point phase keeps fractional source rates and history across drift changes.
     private var phase = 0L
     private var hasPreviousFrame = false
 
     fun reset() {
-        prev2Left = 0
-        prev2Right = 0
-        previousLeft = 0
-        previousRight = 0
+        oldest = 0
         phase = 0L
         hasPreviousFrame = false
     }
@@ -63,6 +108,10 @@ internal class PcmResampler {
         driftPpm: Int = 0
     ): Int {
         if (srcFrames <= 0 || srcRate < MIN_SOURCE_SAMPLE_RATE) return 0
+        if (weightsRate != srcRate) {
+            weights = filter(srcRate)
+            weightsRate = srcRate
+        }
         val clampedDrift = driftPpm.coerceIn(-MAX_DRIFT_PPM, MAX_DRIFT_PPM)
         val effectiveRate = (srcRate.toLong() * (PPM_SCALE - clampedDrift))
             .coerceAtLeast(MIN_SOURCE_SAMPLE_RATE * PPM_SCALE)
@@ -70,12 +119,7 @@ internal class PcmResampler {
         var outSamples = 0
         var inputFrame = 0
         if (!hasPreviousFrame) {
-            val l0 = src[0].toInt()
-            val r0 = src[1].toInt()
-            prev2Left = l0
-            prev2Right = r0
-            previousLeft = l0
-            previousRight = r0
+            repeat(TAPS) { push(src[0], src[1]) }
             dst[outSamples++] = src[0]
             dst[outSamples++] = src[1]
             phase = effectiveRate
@@ -83,36 +127,48 @@ internal class PcmResampler {
             inputFrame = 1
         }
         while (inputFrame < srcFrames) {
-            val left = src[inputFrame * CHANNELS].toInt()
-            val right = src[inputFrame * CHANNELS + 1].toInt()
+            push(src[inputFrame * CHANNELS], src[inputFrame * CHANNELS + 1])
             while (phase <= INPUT_FRAME_INTERVAL) {
-                dst[outSamples++] = cubicHermite(prev2Left, previousLeft, left)
-                dst[outSamples++] = cubicHermite(prev2Right, previousRight, right)
+                interpolate(dst, outSamples)
+                outSamples += CHANNELS
                 phase += effectiveRate
             }
             phase -= INPUT_FRAME_INTERVAL
-            prev2Left = previousLeft
-            prev2Right = previousRight
-            previousLeft = left
-            previousRight = right
             inputFrame++
         }
         return outSamples / CHANNELS
     }
 
-    private fun cubicHermite(y0: Int, y1: Int, y2: Int): Short {
-        val t = phase.toDouble() / INPUT_FRAME_INTERVAL
-        val t2 = t * t
-        val t3 = t2 * t
-        val h00 = 2.0 * t3 - 3.0 * t2 + 1.0
-        val h10 = t3 - 2.0 * t2 + t
-        val h01 = -2.0 * t3 + 3.0 * t2
-        val h11 = t3 - t2
-        val m0 = 0.5 * (y2 - y0)
-        val m1 = (y2 - y1).toDouble()
-        val sample = (h00 * y1 + h10 * m0 + h01 * y2 + h11 * m1).toInt()
-        return sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+    private fun push(left: Short, right: Short) {
+        val at = oldest * CHANNELS
+        history[at] = left.toFloat()
+        history[at + 1] = right.toFloat()
+        history[at + TAPS * CHANNELS] = left.toFloat()
+        history[at + TAPS * CHANNELS + 1] = right.toFloat()
+        oldest = (oldest + 1) % TAPS
     }
+
+    private fun interpolate(dst: ShortArray, at: Int) {
+        val position = phase.toFloat() / INPUT_FRAME_INTERVAL * PHASES
+        val row = position.toInt().coerceAtMost(PHASES - 1)
+        val blend = position - row
+        val first = row * TAPS
+        val table = weights
+        var sample = oldest * CHANNELS
+        var left = 0f
+        var right = 0f
+        for (tap in first until first + TAPS) {
+            val weight = table[tap] + (table[tap + TAPS] - table[tap]) * blend
+            left += history[sample] * weight
+            right += history[sample + 1] * weight
+            sample += CHANNELS
+        }
+        dst[at] = toPcm(left)
+        dst[at + 1] = toPcm(right)
+    }
+
+    private fun toPcm(value: Float): Short =
+        value.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 }
 
 /**
