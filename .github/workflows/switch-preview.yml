@@ -1,16 +1,20 @@
 name: Switch preview
 on:
   push:
-    branches: [feat/stream-quality]
+    branches: [tmp/sound-gaps]
 permissions:
   contents: read
 jobs:
   switching:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: {fail-fast: false, matrix: {n: [1, 2, 3, 4]}}
+    strategy: {fail-fast: false, matrix: {n: [1, 2, 3], v: [new, old]}}
     steps:
       - uses: actions/checkout@v7.0.1
+        with: {fetch-depth: 0}
+      - if: matrix.v == 'old'
+        run: git checkout origin/feat/continuity -- app
+      - run: python3 scripts/tmp_gaps.py
       - uses: actions/setup-java@v6.3.0
         with: {distribution: temurin, java-version: "17"}
       - uses: android-actions/setup-android@v4.0.4
@@ -32,6 +36,4 @@ jobs:
           sleep 5
           /usr/bin/python3 scripts/check_app_switching.py app/build/outputs/apk/debug/app-debug.apk out --sound tv.wav --idle 45
       - if: always()
-        run: |
-          grep -E "TVPlayAirDiag|FATAL|AndroidRuntime|DacpController" out/logcat.txt | tail -400
-          for f in out/*.png; do echo "IMG $f"; ffmpeg -loglevel error -i "$f" -vf scale=1280:-1 -q:v 5 -f mjpeg - | base64 -w 3000; echo "END"; done
+        run: grep -E 'underrun|Underrun|AudioTrack|obtainBuffer|GC freed|oboe|Oboe' -i out/logcat.txt | grep -v 'gcs' | tail -150
