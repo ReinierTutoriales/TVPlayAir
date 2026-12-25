@@ -240,7 +240,7 @@ class AirPlayDirectHttpServer(
         }
     }
 
-    // The latest control connection of the sender. Older idle ones still time out.
+    // The latest control connection of the app that owns the TV. Other idle ones still time out.
     @Volatile
     private var latestControlSocket: Socket? = null
 
@@ -327,7 +327,8 @@ class AirPlayDirectHttpServer(
             }
             val isLoopback = sock.inetAddress?.isLoopbackAddress == true
             val sessionKey = AirPlayPlaybackEvents.SessionKey(peer, sessionId)
-            if (!path.startsWith("/__fcup/") && path != "/reverse") latestControlSocket = sock
+            val isControl = !path.startsWith("/__fcup/") && path != "/reverse"
+            if (isControl && playbackEvents.mayControl(sessionKey)) latestControlSocket = sock
             if (method == "POST" && path == "/reverse") {
                 if (!crypto.pairing.isVerified && !isLoopback) {
                     Log.w(TAG, "Rejected unverified POST /reverse from $peer")
@@ -340,6 +341,8 @@ class AirPlayDirectHttpServer(
             val keepAlive = !headers["connection"].equals("close", ignoreCase = true)
             try {
                 dispatchRequest(method, path, fullPath, body, output, sessionKey, crypto, isLoopback, peer)
+                // This request can have started the playback.
+                if (isControl && playbackEvents.mayControl(sessionKey)) latestControlSocket = sock
             } finally {
                 currentRequestProtocol.remove()
                 currentRequestCSeq.remove()

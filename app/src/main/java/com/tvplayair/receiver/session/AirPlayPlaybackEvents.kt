@@ -189,11 +189,17 @@ internal class AirPlayPlaybackEvents(
         onEnded()
     }
 
+    /** Another app of the same phone can keep asking after it lost the TV. */
+    @Synchronized
+    fun mayControl(key: SessionKey): Boolean {
+        val active = activeSession?.takeUnless { stopRequested } ?: return true
+        // Some senders omit the session header on controls. Preserve same-peer legacy control.
+        return active.peer == key.peer && (key.appleSessionId == null || key == active)
+    }
+
     @Synchronized
     fun control(key: SessionKey, stop: Boolean = false, dispatch: (Long) -> Unit) {
-        val active = activeSession ?: return
-        // Some senders omit the session header on controls. Preserve same-peer legacy control.
-        if (active.peer != key.peer || (key.appleSessionId != null && key != active)) return
+        if (activeSession == null || !mayControl(key)) return
         if (stopRequested) return
         if (stop) {
             stopRequested = true

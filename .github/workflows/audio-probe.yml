@@ -1,0 +1,35 @@
+name: Audio probe
+on:
+  push:
+    branches: [fix/session-switching]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: android-actions/setup-android@v4.0.4
+        with: {packages: ""}
+      - run: |
+          image="system-images;android-34;android-tv;x86"
+          (sudo apt-get update; sudo apt-get install -y pulseaudio pulseaudio-utils libpulse0 libasound2-plugins libpulse-dev) > apt.log 2>&1 &
+          sdkmanager --install "platform-tools" "emulator" "$image" > /dev/null
+          wait; tail -2 apt.log
+          sudo chmod 666 /dev/kvm; adb start-server
+          echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p > /dev/null
+          E="$ANDROID_HOME/emulator"
+          $E/emulator -version | head -2
+          find $E -name "*pulse*" -o -name "*asound*" -o -name "*sndio*" | head
+          Q=$E/qemu/linux-x86_64/qemu-system-x86_64-headless
+          strings $Q | grep -iE "libpulse|QEMU_PA|QEMU_AUDIO|QEMU_WAV|\.wav|alsa" | head -40
+          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=tv; pactl set-default-sink tv; pactl info | head -12
+          ls -la $XDG_RUNTIME_DIR/pulse /run/user/$(id -u)/pulse || true
+          try() { echo "=== $*"; env "${@:2}" timeout 45 $E/emulator -avd tv -no-window $1 -no-boot-anim -no-snapshot -gpu swiftshader_indirect -verbose > e.log 2>&1; grep -iE "audio|pulse|alsa" e.log | head -12; }
+          (sleep 38; pactl list short sink-inputs) &
+          try "-audio pa" A=1
+          (sleep 38; pactl list short sink-inputs) &
+          try "-audio pa" PULSE_SERVER=unix:$(pactl info | sed -n 's/Server String: //p') LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/pulseaudio
+          (sleep 38; pactl list short sink-inputs) &
+          try "-audio alsa" A=1
+          (sleep 38; pactl list short sink-inputs) &
+          try "" A=1
+          try "-audio wav" QEMU_WAV_PATH=/tmp/o.wav; ls -la /tmp/o.wav *.wav || true
