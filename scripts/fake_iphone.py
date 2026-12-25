@@ -130,6 +130,10 @@ class Music:
         self.rtp_time = random.getrandbits(32)
         self.packets = None
         self.open = True
+        self.network = None  # A function(packet, send) that loses or delays packets.
+        self.resends = True
+        self.requests = 0
+        self.sent = {}
 
         self.control.pair()
         sdp = "\r\n".join([
@@ -144,6 +148,8 @@ class Music:
         })
         ports = dict(part.split("=") for part in headers["transport"].split(";") if "=" in part)
         self.audio_target = phone.open_udp(int(ports["server_port"]))
+        self.control_target = phone.open_udp(int(ports["control_port"]))
+        threading.Thread(target=self._answer_requests, daemon=True).start()
         self._rtsp("RECORD", {"Range": "npt=0-", "Session": "1", "RTP-Info": self._rtp_info()})
         self.sender = threading.Thread(target=self._send, daemon=True)
         self.sender.start()
@@ -197,6 +203,22 @@ class Music:
             self._rtsp("TEARDOWN")
         self.control.close()
 
+    def _send_audio(self, packet):
+        self.audio.sendto(packet, self.audio_target)
+
+    def _answer_requests(self):
+        """The TV asks again for the packets that it misses."""
+        while self.open:
+            request, _ = self.sync.recvfrom(2_048)
+            if len(request) < 8 or request[1] != 0xD5:
+                continue
+            self.requests += 1
+            first, count = struct.unpack(">HH", request[4:8])
+            for sequence in range(first, first + count):
+                packet = self.sent.get(sequence % 2**16)
+                if self.resends and packet:
+                    self.sync.sendto(b"\x80\xd6\0\1" + packet, self.control_target)
+
     def _send(self):
         due = time.monotonic()
         count = 0
@@ -204,7 +226,13 @@ class Music:
             packets = self.packets
             if packets:
                 header = struct.pack(">BBHII", 0x80, 96, self.sequence, self.rtp_time, self.ssrc)
-                self.audio.sendto(header + packets[count % len(packets)], self.audio_target)
+                packet = header + packets[count % len(packets)]
+                self.sent[self.sequence] = packet
+                self.sent.pop((self.sequence - 1_000) % 2**16, None)
+                if self.network:
+                    self.network(packet, self._send_audio)
+                else:
+                    self._send_audio(packet)
                 count += 1
                 self.sequence = (self.sequence + 1) % 2**16
             # The RTP clock of the phone also runs while nothing is sent.

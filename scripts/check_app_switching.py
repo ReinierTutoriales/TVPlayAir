@@ -260,6 +260,32 @@ def make_media(folder):
     run("-i", str(folder / "blue.mp4"), "-t", "6", "-c", "copy", "-movflags", "+faststart", str(folder / "short.mp4"))
 
 
+def install(apk):
+    subprocess.run(["adb", "install", "-r", "-g", apk], check=True, stdout=subprocess.DEVNULL)
+    shell(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW allow")
+    shell(f"dumpsys deviceidle whitelist +{PACKAGE}")
+    adb("logcat", "-G", "8M")
+    adb("logcat", "-c")
+
+
+def connect_phone(apps):
+    # Through the network of the emulator the phone has an address of its own, unlike with "adb forward".
+    udp_ports = iter(range(26_000, 27_000))
+
+    def open_udp(port):
+        host_port = next(udp_ports)
+        adb("emu", "redir", "add", f"udp:{host_port}:{port}")
+        return "127.0.0.1", host_port
+
+    for host_port, port in ((17_000, 7_000), (15_000, 5_000)):
+        adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
+    phone = Phone(17_000, 15_000, open_udp)
+    for app in apps:
+        phone.tone(app.hz)
+    phone.tone(0)
+    return phone
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("apk")
@@ -288,25 +314,8 @@ def main():
     short_v = dataclasses.replace(video_v, video=f"http://10.0.2.2:{MEDIA_PORT}/short.mp4")
     apps = [music_a, music_b, music_c, plain, video_v, video_w]
 
-    subprocess.run(["adb", "install", "-r", "-g", options.apk], check=True, stdout=subprocess.DEVNULL)
-    shell(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW allow")
-    shell(f"dumpsys deviceidle whitelist +{PACKAGE}")
-    adb("logcat", "-G", "8M")
-    adb("logcat", "-c")
-    # Through the network of the emulator the phone has an address of its own, unlike with "adb forward".
-    udp_ports = iter(range(26_000, 27_000))
-
-    def open_udp(port):
-        host_port = next(udp_ports)
-        adb("emu", "redir", "add", f"udp:{host_port}:{port}")
-        return "127.0.0.1", host_port
-
-    for host_port, port in ((17_000, 7_000), (15_000, 5_000)):
-        adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
-    phone = Phone(17_000, 15_000, open_udp)
-    for app in apps:
-        phone.tone(app.hz)
-    phone.tone(0)
+    install(options.apk)
+    phone = connect_phone(apps)
     remote = RemoteControl(phone.identity()["DACP-ID"])
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(12)
