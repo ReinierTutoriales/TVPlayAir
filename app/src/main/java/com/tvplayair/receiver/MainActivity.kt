@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingVideoSelect: Pair<Long, Long>? = null
     private val hidePlaybackControls = Runnable { dismissPlaybackControls() }
+    private val askForAccess = Runnable { requestNextAccess() }
     private val closeOverlayOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when {
@@ -139,7 +140,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             projectionHome = isProjectionHomeIntent(intent),
             autoStartReceiver = BootReceiver.isAutoStartEnabled(this),
             autoOpenVisual = getSharedPreferences("receiver_presentation", MODE_PRIVATE)
-                .getBoolean("auto_open_visual", false)
+                .getBoolean("auto_open_visual", true)
         )
         updateScreenWake()
 
@@ -458,7 +459,14 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     override fun onResume() {
         super.onResume()
         refreshAccessStatus()
-        requestBackgroundAccessOnce()
+        // The receiver starts after the first frame. A question on top of it must not delay that.
+        mainHandler.removeCallbacks(askForAccess)
+        mainHandler.postDelayed(askForAccess, 1_500L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(askForAccess)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -720,9 +728,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             setAutoOpenVisual(!overlayState.autoOpenVisual)
             return
         }
-        runCatching {
-            overlaySettings.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }.onFailure {
+        if (!openOverlayAccess()) {
             Toast.makeText(this, R.string.receiver_overlay_settings_unavailable, Toast.LENGTH_LONG).show()
         }
     }
@@ -747,13 +753,27 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }.isSuccess
 
-    private fun requestBackgroundAccessOnce() {
-        if (overlayState.backgroundAccessGranted || !overlayState.showStandby || overlayState.showingAudio) return
+    /** Asks once for each access that the receiver needs to work and open without this screen. */
+    private fun requestNextAccess() {
+        if (!overlayState.showStandby || overlayState.showingAudio) return
         val prefs = getPreferences(MODE_PRIVATE)
-        if (prefs.getBoolean("background_access_requested", false)) return
-        prefs.edit().putBoolean("background_access_requested", true).apply()
-        openBackgroundAccess()
+        fun firstRequest(key: String): Boolean {
+            if (prefs.getBoolean(key, false)) return false
+            prefs.edit().putBoolean(key, true).apply()
+            return true
+        }
+        // Returning from one question resumes this screen, which asks the next one.
+        if (!overlayState.backgroundAccessGranted && firstRequest("background_access_requested") &&
+            openBackgroundAccess()
+        ) return
+        if (!overlayState.overlayAccessGranted && firstRequest("overlay_access_requested") && openOverlayAccess()) {
+            Toast.makeText(this, R.string.receiver_overlay_request, Toast.LENGTH_LONG).show()
+        }
     }
+
+    private fun openOverlayAccess(): Boolean = runCatching {
+        overlaySettings.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+    }.isSuccess
 
     private fun refreshAccessStatus() {
         val manager = getSystemService(NotificationManager::class.java)

@@ -279,6 +279,8 @@ La v0.1.0 **no** reproduce la desaparición en los emuladores de Android TV 12 y
 | Con la app cerrada, la música conectaba pero nadie la reproducía | Un servicio la reproduce sin abrir la pantalla |
 | Tras un cierre por memoria nada volvía a abrir el receptor | Un trabajo periódico lo inicia; desde Android 12 requiere la exención de batería, que la app solicita |
 
+La app pide una vez, al abrirse, la exención de ahorro de batería y el acceso «Mostrar sobre otras apps». Con este último se abre sola al recibir vídeo o música, minimizada o cerrada. Sin él Android bloquea la apertura: la música suena sin pantalla y el vídeo requiere abrir la app.
+
 Ajustes muestra el motivo del último cierre del receptor (Android 11 o posterior).
 
 Anterior y siguiente dependían de que NSD encontrase el servicio DACP del iPhone. Si fallaba, los botones se ocultaban. Ahora se muestran siempre y el receptor pregunta además el puerto directamente al emisor (mDNS unidifusión), con reintentos. Si el emisor no ofrece control, la pantalla lo indica al pulsar.

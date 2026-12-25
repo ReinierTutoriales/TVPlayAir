@@ -34,6 +34,10 @@ check_receiver() {
 # Plays "music" and checks which part of the app takes it.
 audio_starts() { adb logcat -d | grep -c "OboeAudioConsumer.*start(gen="; }
 
+app_on_screen() {
+  adb shell dumpsys activity activities | grep -m1 -iE "topResumedActivity|mResumedActivity" | grep -q "$package/"
+}
+
 start_music() {
   starts=$(audio_starts)
   python3 "$(dirname "$0")/fake_music_sender.py" --port 15000 --seconds "$1" > music.log 2>&1 &
@@ -63,9 +67,13 @@ adb logcat -c
 adb shell am start -W -n "$package/.MainActivity" > /dev/null
 check_receiver "open" 60
 first_pid=$(session_pid)
-adb shell dumpsys activity activities | grep -m1 -iE "topResumedActivity|mResumedActivity"
-# Close the system question about battery use.
-adb shell input keyevent KEYCODE_BACK
+# Close the questions about battery use and opening over other apps.
+for _ in 1 2 3; do
+  sleep 3
+  adb shell dumpsys activity activities | grep -m1 -iE "topResumedActivity|mResumedActivity"
+  app_on_screen && break
+  adb shell input keyevent KEYCODE_BACK
+done
 adb shell am start -W -n "$package/.MainActivity" > /dev/null
 
 adb shell input keyevent KEYCODE_HOME
@@ -92,6 +100,27 @@ report $? "closed with Back: music plays"
 check_music_controls "closed with Back" music-closed
 wait "$music"
 report $? "closed with Back: the music session ends without errors"
+
+adb shell appops set "$package" SYSTEM_ALERT_WINDOW allow
+for stage in minimized closed; do
+  if [ "$stage" = minimized ]; then
+    adb shell am start -W -n "$package/.MainActivity" > /dev/null
+    sleep 2
+    adb shell input keyevent KEYCODE_HOME
+  else
+    adb shell am start -W -n "$package/.MainActivity" > /dev/null
+    sleep 2
+    adb shell input keyevent KEYCODE_BACK
+    adb shell input keyevent KEYCODE_HOME
+  fi
+  sleep 12
+  ! app_on_screen
+  report $? "$stage with access: the app is not on screen"
+  start_music 12
+  app_on_screen
+  report $? "$stage with access: music opens the app"
+  wait "$music"
+done
 
 adb shell input keyevent KEYCODE_HOME
 sleep 5

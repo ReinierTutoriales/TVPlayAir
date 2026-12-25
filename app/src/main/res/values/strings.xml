@@ -15,7 +15,8 @@
     <string name="receiver_unavailable">Receptor no disponible.</string>
     <string name="receiver_network_unavailable">Red no disponible. Comprueba la conexión.</string>
     <string name="receiver_connected">Dispositivo conectado</string>
-    <string name="receiver_auto_open">Abrir al recibir vídeo</string>
+    <string name="receiver_auto_open">Abrir al recibir vídeo o música</string>
+    <string name="receiver_overlay_request">Activa TVPlayAir en esta lista para que se abra sola al recibir vídeo o música.</string>
     <string name="receiver_auto_open_detail">Muestra TVPlayAir sobre otras apps</string>
     <string name="receiver_notifications">Notificaciones del receptor</string>
     <string name="receiver_access_required">Conceder acceso</string>

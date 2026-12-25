@@ -201,7 +201,7 @@ class SessionConnection(
                 service?.registerCallback(callback)
                 service?.setAutoOpenVisual(
                     appContext.getSharedPreferences("receiver_presentation", Context.MODE_PRIVATE)
-                        .getBoolean("auto_open_visual", false)
+                        .getBoolean("auto_open_visual", true)
                 )
                 service?.setProjectionVisible(projectionVisible)
                 service?.let { advertisingSettings?.sendTo(it) }

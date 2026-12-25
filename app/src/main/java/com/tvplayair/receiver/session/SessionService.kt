@@ -240,15 +240,17 @@ class SessionService : Service() {
         override fun onAudioStreamStarted(generationId: Int) {
             synchronized(callbackLock) {
                 if (activeAudioGeneration == generationId) return
+                val isNewSession = activeAudioGeneration == null
                 activeAudioGeneration = generationId
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generationId event=active")
                 if (!audioSuperseded) {
                     val target = callback
                     if (target == null) playAudioWithoutScreen()
                     else runCatching { target.onAudioStreamStarted(generationId) }
+                    // A renegotiation of open music must not bring back a screen that the person left.
+                    if (isNewSession) requestProjection()
                 }
             }
-            // Audio-only sessions must never steal focus from the current TV app.
         }
 
         override fun onAudioTakeover() {
@@ -258,6 +260,7 @@ class SessionService : Service() {
                 val generation = activeAudioGeneration ?: return
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generation event=takeover")
                 if (callback == null) playAudioWithoutScreen()
+                requestProjection()
                 callback?.let { target ->
                     runCatching { target.onAudioStreamStarted(generation) }
                     sendNowPlaying(target, latestNowPlaying, generation)
@@ -420,7 +423,7 @@ class SessionService : Service() {
     override fun onCreate() {
         super.onCreate()
         autoOpenVisual = getSharedPreferences("receiver_presentation", MODE_PRIVATE)
-            .getBoolean("auto_open_visual", false)
+            .getBoolean("auto_open_visual", true)
         val identity = ReceiverIdentityStore(this).loadOrCreate()
         ed25519PrivateKey = identity.ed25519PrivateKey
         val videoSettings = ReceiverVideoSettings.read(this)
