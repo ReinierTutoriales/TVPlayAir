@@ -145,7 +145,8 @@ class AirPlayDirectHttpServer(
                     Log.i(TAG, "Audio takeover ignored while the receiver stops")
                 }
             }
-        }
+        },
+        onAudioDescribed = audioTakeover::onAudioDescribed
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {

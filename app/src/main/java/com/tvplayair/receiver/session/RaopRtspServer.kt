@@ -36,7 +36,8 @@ internal class RaopRtspServer(
     private val connectionCrypto: () -> AirPlayConnectionCrypto,
     private val sharedGenerationId: AtomicInteger = AtomicInteger(1),
     private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
-    onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
+    onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> },
+    private val onAudioDescribed: () -> Unit = {}
 ) {
     companion object {
         private const val ARTWORK_SIDE = 1_080
@@ -449,6 +450,7 @@ internal class RaopRtspServer(
                 when (request.header("content-type")?.substringBefore(';')?.trim()?.lowercase(Locale.US)) {
                     "application/x-dmap-tagged" -> RaopMetadataParser.track(request.body)?.let {
                         nowPlaying.track(source, timestamp, it, remoteFor(request, peer))
+                        nowPlaying.withOwner(source, onAudioDescribed)
                     }
                     "image/jpeg", "image/png" -> {
                         val rawArtwork = request.body.copyOf()
@@ -471,7 +473,10 @@ internal class RaopRtspServer(
                     "text/parameters", null -> {
                         nowPlaying.withOwner(source) { updateVolume(request.body) }
                         RaopMetadataParser.progress(String(request.body, StandardCharsets.UTF_8))
-                            ?.let { nowPlaying.progress(source, it) }
+                            ?.let {
+                                nowPlaying.progress(source, it)
+                                nowPlaying.withOwner(source, onAudioDescribed)
+                            }
                     }
                 }
                 output.write(RtspMessageParser.formatResponse(200, "OK", cseq))
