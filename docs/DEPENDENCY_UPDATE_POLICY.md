@@ -28,6 +28,7 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 | Compose BOM | 2026.11.01 | **2026.12.00** | Última estable. [Versiones del BOM](https://developer.android.com/develop/ui/compose/bom/bom-mapping) |
 | Activity Compose | 1.13.0 | **1.13.1** | Última estable. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/activity) |
 | BouncyCastle | 1.87 | 1.87 | Es la última publicada. |
+| Compose Material 3 | no se usaba | **la del BOM 2026.12.00** | Solo los indicadores de progreso de Material 3 Expressive, que TV Material 1.1.0 no incluye. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/compose-material3) |
 
 Excepciones, por revisar en la próxima actualización:
 
