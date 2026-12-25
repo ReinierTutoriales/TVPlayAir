@@ -43,5 +43,6 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **26. Previous and next** | The music screen always shows both buttons, and they change the track on the iPhone | `PENDING` | v0.1.0 failed here on the owner's TV: the buttons were missing |
 | **27. TV restart** | After a restart, the iPhone lists the TV without opening TVPlayAir | `PENDING` | |
 | **28. Rejected video format** | A stream whose first formats the TV cannot decode continues in H.264; the log shows `action=PREPARE_WITH_H264` | `PENDING` | |
-| **29. Audio on weak Wi-Fi** | Music with the phone far from the router: isolated losses do not cause long silences | `PENDING` | |
+| **29. Audio on weak Wi-Fi** | Music with the phone far from the router: isolated losses cannot be heard; the log shows `concealed=` rising | `PENDING` | |
 | **30. Visible receiver** | After opening the app, the log shows `Confirmed _airplay._tcp.` and `Confirmed _raop._tcp.`, and the iPhone lists the TV once | `PENDING` | |
+| **31. Short Internet outage** | Disconnect the router from the Internet for 40 s during a video: it stops, then continues from the same point by itself | `PENDING` | |
