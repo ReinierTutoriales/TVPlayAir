@@ -119,6 +119,11 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private var pendingVideoSelect: Pair<Long, Long>? = null
     private val hidePlaybackControls = Runnable { dismissPlaybackControls() }
     private val endPlaybackHold = Runnable { releasePlaybackHold() }
+    private val remoteUnavailable = Runnable {
+        if (screenStarted && !overlayState.audioControlsAvailable &&
+            (overlayState.audioProjectionActive || presentationCoordinator.hasDirectPlayback)
+        ) Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
+    }
     private val askForAccess = Runnable { requestNextAccess() }
     private val closeOverlayOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -634,11 +639,17 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
     }
 
+    /** The receiver looks for the remote control after a press, and sends the command when it answers. */
+    private fun warnIfRemoteStaysUnavailable() {
+        mainHandler.removeCallbacks(remoteUnavailable)
+        mainHandler.postDelayed(remoteUnavailable, 4_000L)
+    }
+
     /** Only the app of the phone knows its playlist, so it changes the item of a video. */
     private fun sendVideoCommand(command: DacpCommand) {
         if (!presentationCoordinator.hasDirectPlayback) return
         if (!overlayState.audioControlsAvailable) {
-            Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
+            warnIfRemoteStaysUnavailable()
         }
         // Without an endpoint the receiver looks for the remote control again.
         sessionConnection.sendDacpCommand(null, command.wirePath)
@@ -653,7 +664,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (overlayState.hold != null) return
         if (generation == null || !overlayState.canSendAudioControl(generation)) {
             if (!overlayState.showingAudio && !overlayState.showingMirrorControls) return
-            Toast.makeText(this, R.string.audio_control_unavailable, Toast.LENGTH_LONG).show()
+            warnIfRemoteStaysUnavailable()
             if (generation == null || !overlayState.ownsAudioControl(generation)) return
         }
         // Without an endpoint the receiver looks for the remote control again.

@@ -20,13 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,9 +35,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -227,41 +222,17 @@ internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Compos
     ) { content() }
 }
 
-/** What a button does while its key stays pressed. */
-internal class HoldAction(val onStart: () -> Unit, val onEnd: () -> Unit)
-
 @Composable
 internal fun TvMediaControl(
     @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    hold: HoldAction? = null
+    primary: Boolean = false
 ) {
-    var held by remember { mutableStateOf(false) }
-    val release = {
-        if (held) {
-            held = false
-            hold?.onEnd?.invoke()
-        }
-    }
-    val currentRelease by rememberUpdatedState(release)
-    // Without its button nobody would tell the sender that the key is up.
-    DisposableEffect(Unit) { onDispose { currentRelease() } }
     IconButton(
         onClick = onClick,
-        onLongClick = hold?.let { action ->
-            {
-                held = true
-                action.onStart()
-            }
-        },
         modifier = modifier.size(if (primary) 72.dp else 56.dp)
-            .onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyUp) release()
-                false
-            }
             .semantics { contentDescription = label },
         colors = IconButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.16f),
