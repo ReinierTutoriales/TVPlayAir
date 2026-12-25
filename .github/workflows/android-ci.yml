@@ -175,7 +175,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.0
         with:
           name: app-switching-log
-          path: out/logcat.txt
+          path: |
+            out/logcat.txt
+            out/*.png
           if-no-files-found: ignore
 
   verify-windows-installer:

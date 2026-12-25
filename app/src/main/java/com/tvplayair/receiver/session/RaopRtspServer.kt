@@ -424,7 +424,7 @@ internal class RaopRtspServer(
                 Log.i(TAG, "-> RECORD 200 OK (cseq=$cseq gen=${generationId.get()})")
                 output.write(
                     RtspMessageParser.formatResponse(
-                        200, "OK", cseq, mapOf("Audio-Latency" to "2205")
+                        200, "OK", cseq, mapOf("Audio-Latency" to AUDIO_LATENCY_FRAMES)
                     )
                 )
             }
@@ -513,8 +513,9 @@ internal class RaopRtspServer(
 
     private fun stopAudioForOwner(source: AirPlayConnectionCrypto) {
         nowPlaying.withOwner(source) {
-            nowPlaying.clear(source)
+            // The screen keeps the last song for a moment, so it must know first that the stream ended.
             stopAudioStream()
+            nowPlaying.clear(source)
         }
     }
 
@@ -777,6 +778,8 @@ internal fun airPlaySetupStreams(plist: Map<*, *>?): List<Map<*, *>> =
         .distinctBy { it["type"] }
 
 
+/** The output waits for 250 ms of sound. See OboeConsumer. */
+private const val AUDIO_LATENCY_FRAMES = "11025"
 private val SAMPLE_RATES = PcmResampler.MIN_SOURCE_SAMPLE_RATE.toLong()..192_000L
 
 /** These values size the audio buffers, so one that no sender uses must not reach the decoder. */

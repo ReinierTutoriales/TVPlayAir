@@ -89,7 +89,9 @@ class DirectPlaybackService : MediaSessionService() {
             override fun onMediaReady(playbackId: Long) = Unit
 
             override fun onPlaybackFinished(playbackId: Long) {
-                if (playbackId == player.playbackId) finishRetained(handoff)
+                if (playbackId == player.playbackId) {
+                    finishRetained(handoff, endedNaturally = player.endedNaturally)
+                }
             }
 
             override fun onSystemPlaybackIntent(playbackId: Long, playWhenReady: Boolean) {
@@ -104,13 +106,14 @@ class DirectPlaybackService : MediaSessionService() {
 
     private fun finishRetained(
         expected: RetainedPlayback? = null,
-        notifySender: Boolean = true
+        notifySender: Boolean = true,
+        endedNaturally: Boolean = false
     ) {
         val handoff = retained ?: return
         if (expected != null && !isCurrentRetainedHandoff(handoff, expected)) return
         retained = null
         if (notifySender) {
-            handoff.player.playbackId?.let(handoff.connection::finishDirectPlayback)
+            handoff.player.playbackId?.let { handoff.connection.finishDirectPlayback(it, endedNaturally) }
         }
         handoff.connection.replaceListener(object : SessionEventListener {})
         handoff.player.release()

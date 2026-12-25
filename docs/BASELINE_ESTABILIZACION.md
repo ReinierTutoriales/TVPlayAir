@@ -87,9 +87,9 @@ La referencia del onn. 4K es el Run #212. Registró vídeo directo interrumpido 
 | Capa | Acción y evidencia pendiente |
 |---|---|
 | HTTP AirPlay y canal de eventos | Encuadrar mensajes por cabecera y longitud conforme a RFC 9112. Los registros del Run #212 no vinculan una solicitud mal encuadrada con los EOF observados. |
-| Duplicación y VPU | Conservar el fotograma clave junto con los parámetros del códec (referencia UxPlay). Medir cuánto tarda el primer fotograma después de `await_keyframe` y observar la recuperación en el decodificador Realtek. |
-| Vídeo directo | Correlacionar cada 502/504 con el estado FCUP del emisor y el resultado de Media3. UxPlay documenta su ruta HLS para YouTube iOS, así que esa compatibilidad no prueba las demás apps. |
-| Audio y reloj | Medir underruns, atraso al cambiar de ruta y sincronía. El receptor actual procesa RTP por secuencia y descarta mensajes de sincronía/retransmisión en el ingreso de audio. Shairport Sync es una referencia para estudiar reloj y búfer. La sincronía AirPlay 2 completa sigue sin verificar. |
+| Duplicación y VPU | Conservar el fotograma clave junto con los parámetros del códec. Medir cuánto tarda el primer fotograma después de `await_keyframe` y observar la recuperación en el decodificador Realtek. |
+| Vídeo directo | Correlacionar cada 502/504 con el estado FCUP del emisor y el resultado de Media3. La compatibilidad con YouTube iOS no prueba las demás apps. |
+| Audio y reloj | Medir underruns, atraso al cambiar de ruta y sincronía. El receptor actual procesa RTP por secuencia y descarta mensajes de sincronía/retransmisión en el ingreso de audio. La sincronía AirPlay 2 completa sigue sin verificar. |
 | Descubrimiento, IPC y mando | Medir redescubrimiento tras Wi-Fi y colisión de nombres NSD. Incluir muerte del proceso de sesión, restablecimiento del Binder, retorno de superficie y foco D-pad en la prueba de continuidad. |
 
-Referencias [HTTP/1.1 RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html) · [Android MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) · [UxPlay](https://github.com/FDH2/UxPlay/releases) · [Shairport Sync](https://github.com/mikebrady/shairport-sync).
+Referencias [HTTP/1.1 RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html) · [Android MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).

@@ -48,7 +48,8 @@ private:
     oboe::Result openWithFallbackLocked(std::shared_ptr<oboe::AudioStream>& outStream);
 
     SharedRingBuffer& ring_;
-    AudioPcmPipeline pipeline_{50 * kAudioFramesPerMs};
+    // Covers a lost packet until the sender repeats it, and short Wi-Fi pauses.
+    AudioPcmPipeline pipeline_{250 * kAudioFramesPerMs};
 
     mutable std::mutex streamMutex_;
     std::shared_ptr<oboe::AudioStream> stream_;

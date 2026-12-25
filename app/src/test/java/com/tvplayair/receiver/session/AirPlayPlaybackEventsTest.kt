@@ -280,4 +280,57 @@ class AirPlayPlaybackEventsTest {
         events.finish(events.playingId()!!)
         assertTrue(events.mayControl(youtube))
     }
+
+    @Test
+    fun theSenderLearnsThatAnItemPlayedToItsEnd() {
+        val events = AirPlayPlaybackEvents()
+        val key = AirPlayPlaybackEvents.SessionKey("peer", "session")
+        Socket().use { socket ->
+            val channel = AirPlayPlaybackEvents.Channel(key, socket)
+            events.attach(channel)
+            var id = 0L
+            events.start(key, uuid = "ITEM-1") { id = it }
+            channel.events.clear()
+            events.finish(id, endedNaturally = true)
+            val sent = channel.events.map { String(it.request("session")) }
+            val names = sent.map { Regex("<key>(?:state|type)</key><string>(\\w+)<").find(it)!!.groupValues[1] }
+            assertEquals(
+                listOf("loading", "itemPlayedToEnd", "stopped", "itemRemoved", "currentItemChanged", "stopped"), names
+            )
+            assertTrue(sent[1].contains("<key>uuid</key><string>ITEM-1</string>"))
+            assertTrue(sent[2].contains("<key>reason</key><string>ended</string>"))
+            assertTrue(sent[3].contains("<key>sessionID</key><string>session</string>"))
+            assertFalse(sent[5].contains("<key>reason</key>"))
+        }
+    }
+
+    @Test
+    fun eventsDescribeTheirItem() {
+        val events = AirPlayPlaybackEvents()
+        val key = AirPlayPlaybackEvents.SessionKey("peer", "session")
+        val telemetry = DirectPlaybackTelemetry(10.0, 2.0, 1f, true, false)
+        Socket().use { socket ->
+            val channel = AirPlayPlaybackEvents.Channel(key, socket)
+            events.attach(channel)
+            events.start(key, uuid = "ITEM-1") { events.update(it, telemetry) }
+            assertTrue(channel.events.all { String(it.request(null)).contains("ITEM-1") })
+            channel.events.clear()
+            var id = 0L
+            assertTrue(events.start(key, explicit = false, uuid = "ITEM-2") { id = it })
+            events.update(id, telemetry)
+            val sent = channel.events.map { String(it.request(null)) }
+            assertTrue(sent.all { it.contains("<key>uuid</key><string>ITEM-2</string>") })
+            assertTrue(sent.last().contains("<key>duration</key><real>10.000</real>"))
+        }
+    }
+
+    @Test
+    fun anEndedItemStaysAtItsEnd() {
+        val info = AirPlayPlaybackInfoFormatter.formatPlist(
+            AirPlayPlaybackInfoFormatter.ended(DirectPlaybackTelemetry(10.0, 9.6, 0f, false, false))
+        )
+        assertTrue(info.contains("<key>position</key><real>10.000</real>"))
+        assertTrue(info.contains("<key>rate</key><real>1.000</real>"))
+        assertTrue(info.contains("<key>readyToPlay</key><true/>"))
+    }
 }

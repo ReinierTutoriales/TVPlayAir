@@ -10,6 +10,7 @@ import socket
 import struct
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -221,6 +222,7 @@ class Video:
         self.locked = False
         self.open = True
         self.states = []
+        self.received = []
         self.info = {}
         session = f"{random.getrandbits(128):032x}"
         headers = {**phone.identity(), "X-Apple-Session-ID": session}
@@ -231,13 +233,31 @@ class Video:
         threading.Thread(target=self._answer_events, daemon=True).start()
         self.control = Connection((phone.host, phone.airplay_port), "HTTP/1.1", headers)
         self.control.pair()
-        body = plistlib.dumps(
-            {"Content-Location": app.video, "Start-Position-Seconds": start_seconds, "rate": 1.0},
-            fmt=plistlib.FMT_BINARY
-        )
-        self.control.request("POST", "/play", {"Content-Type": "application/x-apple-binary-plist"}, body)
-        self.rate(1)
+        self.play(app, start_seconds)
         threading.Thread(target=self._poll, daemon=True).start()
+
+    def play(self, app, start_seconds=0.0):
+        """Starts an item. The app reuses the connection for its next one."""
+        self.app = app
+        self._send_plist("/play", self._item(app, start_seconds))
+        self.rate(1)
+
+    def insert(self, app):
+        """Changes the item of the open playlist, as some apps do instead of a new /play."""
+        self.app = app
+        self._send_plist("/action", {"type": "playlistInsert", "params": {"item": self._item(app, 0.0)}})
+
+    def _item(self, app, start_seconds):
+        self.uuid = str(uuid.uuid4()).upper()
+        return {
+            "Content-Location": app.video, "Start-Position-Seconds": start_seconds, "rate": 1.0, "uuid": self.uuid
+        }
+
+    def _send_plist(self, path, content):
+        self.control.request(
+            "POST", path, {"Content-Type": "application/x-apple-binary-plist"},
+            plistlib.dumps(content, fmt=plistlib.FMT_BINARY)
+        )
 
     def rate(self, value):
         self.control.request("POST", f"/rate?value={value:.6f}")
@@ -276,11 +296,43 @@ class Video:
                 status, _, body = read_message(self.events.reader)
                 if not status:
                     return
-                if b"<key>state</key>" in body:
-                    self.states.append(plistlib.loads(body.strip())["state"])
+                event = plistlib.loads(body.strip())
+                self.received.append(event)
+                if "state" in event:
+                    self.states.append(event["state"])
                 self.events.socket.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
         except (OSError, ValueError):
             return
+
+
+class RemoteControl:
+    """The service of the phone that receives the buttons of the TV. It answers mDNS questions by itself."""
+
+    def __init__(self, dacp_id, mdns_port=5_353, http_port=19_000):
+        self.commands = []
+        name = b"".join(bytes([len(part)]) + part for part in (f"iTunes_Ctrl_{dacp_id}".encode(), b"_dacp", b"_tcp", b"local"))
+        target = b"\x05phone\x05local\0"
+        record = struct.pack(">HHI", 33, 0x8001, 120) + struct.pack(">HHHH", 6 + len(target), 0, 0, http_port) + target
+        self.answer = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0) + name + b"\0" + record
+        self.mdns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.mdns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.mdns.bind(("127.0.0.1", mdns_port))
+        self.http = socket.create_server(("127.0.0.1", http_port))
+        for target_function in (self._answer_mdns, self._answer_http):
+            threading.Thread(target=target_function, daemon=True).start()
+
+    def _answer_mdns(self):
+        while True:
+            _, sender = self.mdns.recvfrom(9_000)
+            self.mdns.sendto(self.answer, sender)
+
+    def _answer_http(self):
+        while True:
+            connection, _ = self.http.accept()
+            with connection, connection.makefile("rb") as reader:
+                status, headers, _ = read_message(reader)
+                self.commands.append((status.split()[1].rsplit("/", 1)[-1], headers.get("active-remote")))
+                connection.sendall(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
 
 
 class Phone:

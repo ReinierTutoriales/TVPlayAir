@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.session.MediaSession
@@ -72,6 +73,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     companion object {
         private const val TAG = "WebVideoPlayer"
         private const val TELEMETRY_INTERVAL_MS = 1_000L
+        private const val INITIAL_BITRATE = 8_000_000L
         const val SAFARI_IOS_USER_AGENT =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) " +
                 "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
@@ -104,6 +106,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     private val recovery = DirectPlaybackRecovery()
     var endedWithError = false
         private set
+    val endedNaturally: Boolean get() = player?.playbackState == Player.STATE_ENDED
 
     private fun playbackIdFor(eventTime: AnalyticsListener.EventTime): Long? {
         val id = playbackId ?: return null
@@ -320,14 +323,19 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
 
-        val lowRam = appContext.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+        val activityManager = appContext.getSystemService(ActivityManager::class.java)
+        val lowRam = activityManager?.isLowRamDevice == true
         val buffer = DefaultLoadControl.Builder()
         if (lowRam) {
-            buffer.setBufferDurationsMsForStreaming(8_000, 16_000, 1_500, 2_500)
+            buffer.setBufferDurationsMsForStreaming(8_000, 16_000, 700, 2_000)
                 .setTargetBufferBytes(24 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholdsForStreaming(false)
         } else {
-            buffer.setBufferDurationsMsForStreaming(15_000, 30_000, 1_500, 3_000)
+            // The size limit keeps very high bitrates inside the memory of the app.
+            val bufferMb = ((activityManager?.memoryClass ?: 128) / 3).coerceIn(32, 80)
+            buffer.setBufferDurationsMsForStreaming(25_000, 50_000, 700, 2_000)
+                .setTargetBufferBytes(bufferMb * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholdsForStreaming(false)
         }
 
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
@@ -342,6 +350,10 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         return ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buffer.build())
+            .setBandwidthMeter(
+                // Before the first measurement a TV should start near 1080p, not at the lowest quality.
+                DefaultBandwidthMeter.Builder(appContext).setInitialBitrateEstimate(INITIAL_BITRATE).build()
+            )
             .setAudioAttributes(audioAttributes, true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()

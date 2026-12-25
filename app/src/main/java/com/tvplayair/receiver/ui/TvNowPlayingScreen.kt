@@ -123,7 +123,7 @@ internal fun TvNowPlayingScreen(
                 if (progress != null) AudioProgress(progress, Modifier.padding(top = 24.dp))
                 // Keep the space so the text does not move when the settings open.
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 68.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 80.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) { controls() }
             }
@@ -217,7 +217,7 @@ private const val MAX_COVER_UPSCALE = 2.5f
 internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) { content() }
 }
@@ -232,7 +232,7 @@ internal fun TvMediaControl(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(if (primary) 60.dp else 48.dp)
+        modifier = modifier.size(if (primary) 72.dp else 56.dp)
             .semantics { contentDescription = label },
         colors = IconButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.16f),
@@ -241,6 +241,6 @@ internal fun TvMediaControl(
             focusedContentColor = Color.Black
         )
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 34.dp else 26.dp))
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 40.dp else 30.dp))
     }
 }

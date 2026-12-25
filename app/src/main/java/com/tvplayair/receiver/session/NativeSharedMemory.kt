@@ -5,6 +5,10 @@ import java.nio.ByteBuffer
 object NativeSharedMemory {
     const val VIDEO_WRITE_OK = 0 // Native RingResult::Ok.
 
+    // The app maps each buffer with the size that nativeCreateProducerBuffer gives it.
+    const val VIDEO_BUFFER_BYTES = 16L * 1024 * 1024
+    const val AUDIO_BUFFER_BYTES = 1_280L * 1024
+
     init {
         System.loadLibrary("tvplayair_native")
     }

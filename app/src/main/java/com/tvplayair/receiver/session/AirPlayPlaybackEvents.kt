@@ -6,6 +6,9 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 
+/** Holds the six events of an ended item next to the requests that already wait. */
+internal const val EVENT_QUEUE_CAPACITY = 16
+
 internal class AirPlayPlaybackEvents(
     private val onEventEvicted: (Event) -> Unit = {}
 ) {
@@ -29,7 +32,9 @@ internal class AirPlayPlaybackEvents(
         val playbackId: Long,
         val customXmlBody: String? = null,
         val closeAfterDelivery: Boolean = false,
-        val fcupRequestId: Int? = null
+        val fcupRequestId: Int? = null,
+        val endedNaturally: Boolean = false,
+        val itemParams: String = ""
     ) {
         fun request(appleSessionId: String?): ByteArray {
             val body = (customXmlBody ?: """
@@ -38,8 +43,10 @@ internal class AirPlayPlaybackEvents(
                 <key>category</key><string>video</string>
                 <key>sessionID</key><integer>$playbackId</integer>
                 <key>state</key><string>${state.value}</string>
+                ${if (endedNaturally) "<key>reason</key><string>ended</string>" else ""}
+                $itemParams
                 </dict></plist>
-            """.trimIndent()).toByteArray(StandardCharsets.UTF_8)
+            """.trimIndent().lines().filter(String::isNotBlank).joinToString("\n")).toByteArray(StandardCharsets.UTF_8)
             val contentType = if (customXmlBody != null) {
                 "text/x-apple-plist+xml"
             } else {
@@ -59,7 +66,7 @@ internal class AirPlayPlaybackEvents(
     }
 
     class Channel(val key: SessionKey, val socket: Socket) {
-        val events = ArrayBlockingQueue<Event>(8)
+        val events = ArrayBlockingQueue<Event>(EVENT_QUEUE_CAPACITY)
 
         fun offer(event: Event, onEvicted: (Event) -> Unit = {}) {
             if (!events.offer(event)) {
@@ -79,6 +86,7 @@ internal class AirPlayPlaybackEvents(
     private var activeSession: SessionKey? = null
     private var currentEvent: Event? = null
     private var playbackId = 0L
+    private var itemUuid: String? = null
     private var stopRequested = false
     private var mirrorActive = false
     /** The sender app that lost the TV. Only an explicit /play may bring it back. */
@@ -111,6 +119,7 @@ internal class AirPlayPlaybackEvents(
     fun start(
         key: SessionKey,
         explicit: Boolean = true,
+        uuid: String? = null,
         onMirrorRetired: () -> Unit = {},
         onStart: (Long) -> Unit = {}
     ): Boolean {
@@ -143,6 +152,7 @@ internal class AirPlayPlaybackEvents(
         reverseReady = CompletableFuture()
         if (activeReverse() != null) reverseReady.complete(Unit)
         playbackId++
+        itemUuid = uuid
         stopRequested = false
         currentEvent = null
         publish(State.LOADING)
@@ -213,21 +223,62 @@ internal class AirPlayPlaybackEvents(
     fun update(id: Long, telemetry: DirectPlaybackTelemetry, onAccepted: () -> Unit = {}) {
         if (activeSession == null || id != playbackId || stopRequested) return
         onAccepted()
-        publish(State.from(telemetry))
+        publish(State.from(telemetry), telemetry)
     }
 
     @Synchronized
-    fun finish(id: Long, onAccepted: () -> Unit = {}) {
+    fun finish(id: Long, endedNaturally: Boolean = false, onAccepted: () -> Unit = {}) {
         if (activeSession == null || id != playbackId || stopRequested) return
         stopRequested = true
         reverseReady.cancel(false)
         onAccepted()
-        publish(State.STOPPED)
+        if (!endedNaturally) {
+            publish(State.STOPPED)
+            return
+        }
+        // Senders with a playlist only send the next item after this exact sequence.
+        val stopped = Event(State.STOPPED, id, itemParams = itemParams(null))
+        currentEvent = stopped
+        val channel = activeReverse() ?: return
+        listOf(
+            Event(State.LOADING, id, itemParams = itemParams(null)),
+            itemEvent(id, "itemPlayedToEnd"),
+            stopped.copy(endedNaturally = true),
+            itemEvent(id, "itemRemoved", appleSessionId = activeSession?.appleSessionId),
+            itemEvent(id, "currentItemChanged", uuid = null),
+            stopped
+        ).forEach { channel.offer(it, onEventEvicted) }
     }
 
-    private fun publish(state: State) {
+    /** [appleSessionId] replaces the number of the session, which itemRemoved needs. */
+    private fun itemEvent(
+        id: Long, type: String, uuid: String? = itemUuid, appleSessionId: String? = null
+    ) = Event(
+        State.STOPPED, id, customXmlBody = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+            <key>category</key><string>video</string>
+            <key>sessionID</key>${appleSessionId?.let { "<string>${escapeXml(it)}</string>" } ?: "<integer>$id</integer>"}
+            <key>type</key><string>$type</string>
+            ${uuid?.let { "<key>uuid</key><string>$it</string>" }.orEmpty()}
+            </dict></plist>
+        """.trimIndent().lines().filter(String::isNotBlank).joinToString("\n")
+    )
+
+    private fun escapeXml(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    private fun itemParams(telemetry: DirectPlaybackTelemetry?): String {
+        val uuid = itemUuid ?: return ""
+        return buildString {
+            append("<key>params</key><dict><key>uuid</key><string>").append(uuid).append("</string>")
+            if (telemetry != null) append(AirPlayPlaybackInfoFormatter.itemEntries(telemetry))
+            append("</dict>")
+        }
+    }
+
+    private fun publish(state: State, telemetry: DirectPlaybackTelemetry? = null) {
         if (activeSession == null || currentEvent?.state == state) return
-        val event = Event(state, playbackId)
+        val event = Event(state, playbackId, itemParams = itemParams(telemetry))
         currentEvent = event
         activeReverse()?.offer(event, onEventEvicted)
     }

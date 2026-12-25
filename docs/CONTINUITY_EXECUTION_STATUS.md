@@ -209,7 +209,7 @@ Todo lo siguiente está **implementado**. La validación en el TV está **pendie
 | Cualquier error de Media3 terminaba el vídeo | Recuperación limitada de red, directo atrasado y HLS sin extensión | JVM (decisión) |
 | Un fallo al resolver DACP dejaba sin controles | Hasta 4 intentos y preferencia por IPv4 | JVM (dirección) |
 
-Referencias: [UxPlay](https://github.com/FDH2/UxPlay) para claves y bits de AirPlay, que Apple no documenta públicamente · [errores de Media3](https://developer.android.com/media/media3/exoplayer/troubleshooting) · [ventana de directo](https://developer.android.com/media/media3/exoplayer/live-streaming) · [servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/launch) · [estados de MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
+Referencias: [errores de Media3](https://developer.android.com/media/media3/exoplayer/troubleshooting) · [ventana de directo](https://developer.android.com/media/media3/exoplayer/live-streaming) · [servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/launch) · [estados de MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
 
 No está verificado si iOS sigue mostrando el TV como destino de vídeo sin el bit Screen. Si desaparece, revertir solo ese cambio.
 
@@ -322,3 +322,32 @@ Cada app simulada tiene un color y un tono propios, y la prueba graba a la vez l
 | App minimizada | Se abre sola: imagen en 2,1 s |
 
 El iPhone simulado no reproduce el audio cifrado con FairPlay ni el comportamiento propio de iOS al bloquearse. Limitación conocida: si una app no envía título, carátula ni progreso tras `FLUSH`, la pantalla conserva los de la anterior.
+
+## Continuidad entre contenidos y controles de vídeo, 2026-12-25
+
+**Implementado** y comprobado con el iPhone simulado. Validación en el TV con un iPhone real **pendiente**.
+
+| Fallo | Corrección |
+|---|---|
+| Al terminar o cambiar un contenido, aparecía el inicio de la app hasta que llegaba el siguiente | La última imagen o canción se queda hasta que llega lo siguiente, 8 s como máximo. Atrás, Detener en el TV y los errores salen al momento |
+| Las funciones anterior y siguiente estaban bloqueadas durante el vídeo | Botones en pantalla y teclas del mando, también en audio por URL. La orden va al control remoto de la app que tiene el TV |
+| El móvil no sabía que el vídeo había llegado a su final | Se envía la secuencia `loading`, `itemPlayedToEnd`, `stopped` (`ended`), `itemRemoved`, `currentItemChanged`, `stopped`, y `/playback-info` mantiene la posición final hasta el siguiente |
+| Un vídeo en bucle no volvía a empezar, porque el móvil solo envía la posición inicial | El TV repite el último contenido si recibe una posición anterior al final |
+| El vídeo esperaba 1,5 s de datos antes de empezar | Espera 0,7 s, y 2 s si se queda sin datos a mitad |
+
+AirPlay no ofrece una orden propia de anterior o siguiente para vídeo: el TV la envía al control remoto (DACP) del móvil y la app emisora decide si la cumple. Un vídeo suelto de Safari, por ejemplo, no tiene siguiente.
+
+## Controles, calidad y estabilidad, 2026-12-25
+
+**Implementado** y comprobado en el emulador. Validación en el TV con un iPhone real **pendiente**.
+
+| Aspecto | Antes | Ahora |
+|---|---|---|
+| Controles en pantalla | Vídeo con saltos de 10 s; botones de 48 y 60 dp | Solo anterior, pausa y siguiente, en audio y en vídeo; 56 y 72 dp |
+| Pulsación antes de encontrar el control remoto del móvil | Se perdía | Espera hasta 4 s y se envía una vez |
+| Conversión de 44,1 a 48 kHz | Interpolación cúbica: distorsión a 22 dB del tono en 10 kHz y pérdida de 2,9 dB en 16 kHz | Filtro sinc de 64 coeficientes: más de 65 dB en 1, 10 y 16 kHz (`PcmResamplerQualityTest`) |
+| Reserva de sonido RAOP | 50 ms, cola de 0,5 s | 250 ms, cola de 2 s; un paquete perdido tiene 24 paquetes de margen para repetirse |
+| Reserva de vídeo | 30 s | 50 s, con un límite de memoria entre 32 y 80 MB |
+| Calidad inicial del vídeo adaptativo | La estimación por defecto de Media3 | 8 Mbit/s hasta la primera medición |
+
+La reserva de sonido añade unos 0,2 s al inicio de la música.

@@ -97,6 +97,9 @@ class SessionService : Service() {
     private lateinit var dacpController: DacpController
     private lateinit var protocolEngine: AirPlayProtocolEngine
 
+    // The remote control that the sender of the latest video offers.
+    private var videoRemote: RaopRemote? = null
+
     private var advertiseConfig = AirPlayAdvertiseConfig()
     private var ed25519PrivateKey: ByteArray? = null
     private var serverRunning = false
@@ -160,7 +163,9 @@ class SessionService : Service() {
                     audioSuperseded = true
                     requestProjection()
                 }
+                connectRemote()
                 runCatching { callback?.showDirectVideo(video) }
+                callback?.let(::sendAudioControlsAvailability)
             }
         }
 
@@ -170,6 +175,7 @@ class SessionService : Service() {
                 when (command) {
                     "stop" -> {
                         clearDirectPlayback()
+                        connectRemote()
                         cancelProjectionRequest()
                     }
                     "pause", "play" -> directPlayback = directPlayback?.withPlaybackIntent(command)
@@ -182,8 +188,11 @@ class SessionService : Service() {
             clientName: String, dacpId: String, activeRemote: String, address: InetAddress?
         ) {
             synchronized(callbackLock) {
+                val remote = RaopRemote(dacpId, activeRemote, address)
+                if (remote == videoRemote) return
+                videoRemote = remote
+                connectRemote()
                 if (latestNowPlaying?.remote == null) {
-                    dacpController.onClientConnected(dacpId, activeRemote, address)
                     runCatching { callback?.onClientConnected(clientName, dacpId, activeRemote) }
                 }
             }
@@ -201,17 +210,10 @@ class SessionService : Service() {
 
         override fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int) {
             synchronized(callbackLock) {
-                val remote = metadata?.remote
-                if (remote != latestNowPlaying?.remote ||
+                val remoteChanged = metadata?.remote != latestNowPlaying?.remote ||
                     (metadata != null) != (latestNowPlaying != null)
-                ) {
-                    if (remote == null || DacpRequestBuilder.expectedServiceName(remote.dacpId) == null) {
-                        dacpController.onClientDisconnected()
-                    } else {
-                        dacpController.onClientConnected(remote.dacpId, remote.activeRemote, remote.address)
-                    }
-                }
                 latestNowPlaying = metadata
+                if (remoteChanged) connectRemote()
                 // Metadata can be absent while RAOP audio is still streaming.
                 // Only transport lifecycle events may reset activeAudioGeneration.
                 val gen = generationId.takeIf { it != 0 }
@@ -288,8 +290,8 @@ class SessionService : Service() {
                         ParcelFileDescriptor.dup(video.fileDescriptor).use { videoCopy ->
                             ParcelFileDescriptor.dup(audio.fileDescriptor).use { audioCopy ->
                                 cb.onSharedMemoryReady(
-                                    videoCopy, 16L * 1024 * 1024,
-                                    audioCopy, 512L * 1024, generation, playbackId
+                                    videoCopy, NativeSharedMemory.VIDEO_BUFFER_BYTES,
+                                    audioCopy, NativeSharedMemory.AUDIO_BUFFER_BYTES, generation, playbackId
                                 )
                             }
                         }
@@ -374,26 +376,31 @@ class SessionService : Service() {
             }
         }
 
-        override fun finishDirectPlayback(source: ITvPlayCallback, playbackId: Long) {
+        override fun finishDirectPlayback(source: ITvPlayCallback, playbackId: Long, endedNaturally: Boolean) {
             synchronized(callbackLock) {
                 if (callback?.asBinder() != source.asBinder()) return
                 if (directPlayback?.playbackId == playbackId) {
                     clearDirectPlayback()
+                    connectRemote()
                     cancelProjectionRequest()
                 }
             }
-            protocolEngine.finishDirectPlayback(playbackId)
+            protocolEngine.finishDirectPlayback(playbackId, endedNaturally)
         }
 
         override fun sendDacpCommand(source: ITvPlayCallback, audioGeneration: Int, command: String) {
             val owner = source.asBinder()
-            val controlStillCurrent = {
-                synchronized(callbackLock) {
-                    callback?.asBinder() == owner &&
-                        activeAudioGeneration == audioGeneration && directPlayback == null
-                }
-            }
             synchronized(callbackLock) {
+                val videoId = directPlayback?.playbackId
+                val controlStillCurrent = {
+                    synchronized(callbackLock) {
+                        callback?.asBinder() == owner && if (audioGeneration == 0) {
+                            videoId != null && directPlayback?.playbackId == videoId
+                        } else {
+                            activeAudioGeneration == audioGeneration && directPlayback == null
+                        }
+                    }
+                }
                 if (controlStillCurrent()) dacpController.sendCommand(command, controlStillCurrent)
             }
         }
@@ -515,6 +522,21 @@ class SessionService : Service() {
         directPlayback = null
         // Only audio that was already open must prove that it is wanted. New audio shows at once.
         if (activeAudioGeneration == null) audioSuperseded = false
+    }
+
+    /** Points the remote control at the app that owns the TV. Call with [callbackLock] held. */
+    private fun connectRemote() {
+        val audioRemote = latestNowPlaying?.remote
+        val remote = when {
+            directPlayback != null -> videoRemote ?: audioRemote
+            latestNowPlaying != null -> audioRemote
+            else -> videoRemote
+        }
+        if (remote == null || DacpRequestBuilder.expectedServiceName(remote.dacpId) == null) {
+            dacpController.onClientDisconnected()
+        } else {
+            dacpController.onClientConnected(remote.dacpId, remote.activeRemote, remote.address)
+        }
     }
 
     private fun sendAudioControlsAvailability(target: ITvPlayCallback) {
@@ -666,6 +688,7 @@ class SessionService : Service() {
         synchronized(callbackLock) {
             latestMirrorConfig = null
             latestNowPlaying = null
+            videoRemote = null
             activeAudioGeneration = null
             audioSuperseded = false
             directPlayback = null
