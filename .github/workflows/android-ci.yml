@@ -121,6 +121,13 @@ jobs:
           }
       - name: Check that the receiver stays available without its screen
         run: bash scripts/check_background_availability.sh app-debug.apk
+      - name: Upload the music screens
+        if: always()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: music-screens-api-${{ matrix.api }}
+          path: "*.png"
+          if-no-files-found: ignore
 
   verify-windows-installer:
     runs-on: windows-2025
