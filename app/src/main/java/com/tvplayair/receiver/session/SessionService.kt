@@ -290,8 +290,8 @@ class SessionService : Service() {
                         ParcelFileDescriptor.dup(video.fileDescriptor).use { videoCopy ->
                             ParcelFileDescriptor.dup(audio.fileDescriptor).use { audioCopy ->
                                 cb.onSharedMemoryReady(
-                                    videoCopy, 16L * 1024 * 1024,
-                                    audioCopy, 512L * 1024, generation, playbackId
+                                    videoCopy, NativeSharedMemory.VIDEO_BUFFER_BYTES,
+                                    audioCopy, NativeSharedMemory.AUDIO_BUFFER_BYTES, generation, playbackId
                                 )
                             }
                         }

@@ -30,6 +30,7 @@ int createProducerBuffer(const char* name, size_t bytes, uint32_t capacity,
 extern "C" JNIEXPORT jint JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeCreateProducerBuffer(
     JNIEnv*, jobject, jint kind) {
+    // NativeSharedMemory.kt holds the same sizes.
     if (kind == 0) return createProducerBuffer("tvplayair-video", 16 * 1024 * 1024,
                                                 32, 480 * 1024, gProducerVideo);
     if (kind == 1) return createProducerBuffer("tvplayair-audio", 1280 * 1024,

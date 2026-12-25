@@ -88,6 +88,8 @@ class Tv:
             while len(header) < 44 and self.recording:
                 header += file.read(44 - len(header))
                 time.sleep(0.02)
+            if len(header) < 44:
+                return  # Nothing opened the sound output of the TV.
             self.channels, self.rate = struct.unpack("<HI", header[22:28])
             file.seek(0, 2)
             file.seek(file.tell() // 4 * 4)
@@ -134,6 +136,8 @@ class Tv:
 
     def sounds(self):
         """The app heard in each window, as (time, name)."""
+        if not self.chunks:
+            return [(self.started, "silence"), (self.stopped, "silence")]
         rate = self.rate
         track = np.zeros(int((self.stopped - self.started + 1) * rate))
         cursor = 0
