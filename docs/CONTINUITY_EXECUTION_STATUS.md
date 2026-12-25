@@ -299,3 +299,26 @@ Anterior y siguiente dependían de que NSD encontrase el servicio DACP del iPhon
 | Ajustes | Colores neutros y sección Estado con AirPlay, red y último cierre |
 
 El fondo desenfocado se calcula por software, así que funciona desde Android 10, y su brillo se limita para que el texto blanco mantenga un contraste de al menos 4,5:1.
+
+## Cambios entre apps, 2026-12-25
+
+**Implementado** y comprobado en el emulador de Android TV 14 con un iPhone simulado (`scripts/check_app_switching.py`, se ejecuta en CI). Validación en el TV con un iPhone real **pendiente**.
+
+| Fallo encontrado | Corrección |
+|---|---|
+| Con el móvil bloqueado durante un vídeo, el TV cerraba a los 30 s su conexión de control si otra app del móvil seguía consultando | Solo la app dueña del TV cuenta como conexión de control vigente |
+| La música nueva tardaba 1,5 s de sonido en retirar un vídeo que la otra app no había detenido | 0,4 s si el emisor además describe la canción o su progreso; sin esa señal siguen siendo 1,5 s |
+
+Cada app simulada tiene un color y un tono propios, y la prueba graba a la vez la imagen y el sonido del emulador. En los 31 pasos la pantalla y el sonido terminaron en la última app elegida:
+
+| Caso | Resultado medido |
+|---|---|
+| Cambio de música a música | Sonido en 0,2 s y carátula en 1,1 s |
+| Cambio de vídeo sin detener a música | Sonido en 0,6 s y carátula en 1,1 s |
+| Cambio a un vídeo | Entre 0,4 y 2 s |
+| Móvil bloqueado 95 s con vídeo, con vídeo en pausa y con música en pausa | Sigue o se reanuda, sin volver a la app anterior |
+| Parada o desconexión tardía de la app anterior | No afecta a la actual |
+| Diez cambios seguidos, uno cada 1,5 s | Queda el último |
+| App minimizada | Se abre sola: imagen en 2,1 s |
+
+El iPhone simulado no reproduce el audio cifrado con FairPlay ni el comportamiento propio de iOS al bloquearse. Limitación conocida: si una app no envía título, carátula ni progreso tras `FLUSH`, la pantalla conserva los de la anterior.
