@@ -3,10 +3,14 @@ package com.tvplayair.receiver.session
 import java.nio.ByteBuffer
 
 object NativeSharedMemory {
-    const val VIDEO_WRITE_OK = 0 // Native RingResult::Ok.
+    // Native RingResult values.
+    const val VIDEO_WRITE_OK = 0
+    const val VIDEO_WRITE_FULL = 2
+
+    const val MAX_VIDEO_PACKET_BYTES = 4 * 1024 * 1024 - 4096
 
     // The app maps each buffer with the size that nativeCreateProducerBuffer gives it.
-    const val VIDEO_BUFFER_BYTES = 16L * 1024 * 1024
+    const val VIDEO_BUFFER_BYTES = 32L * 1024 * 1024
     const val AUDIO_BUFFER_BYTES = 1_280L * 1024
 
     init {
@@ -16,7 +20,8 @@ object NativeSharedMemory {
     external fun nativeCreateProducerBuffer(kind: Int): Int
     external fun nativeMapConsumerBuffer(kind: Int, fd: Int, bytes: Long): Boolean
     external fun nativeVideoConsumerEpoch(): Long
-    external fun nativeDiscardPendingVideoPackets(epoch: Long)
+    external fun nativeRequestVideoRestart(epoch: Long)
+    external fun nativeVideoRestartRequests(): Int
     external fun nativeReadVideoPacket(directBuffer: ByteBuffer, generationId: Int, epoch: Long): Int
     external fun nativeWriteVideoFrame(
         directBuffer: ByteBuffer,

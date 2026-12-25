@@ -14,9 +14,12 @@ enum class PlaybackHold { VIDEO, AUDIO }
 
 internal const val PLAYBACK_HOLD_MS = 8_000L
 
+/** iOS closes mirroring just before it opens a direct video. */
+internal const val MIRROR_HOLD_MS = 1_500L
+
 data class TvOverlayState(
     val visible: Boolean = false,
-    val resolutionPreset: ResolutionPreset = ResolutionPreset.UHD_4K,
+    val resolutionPreset: ResolutionPreset = ResolutionPreset.FHD_1080P,
     val hevcEnabled: Boolean = true,
     val autoOpenVisual: Boolean = false,
     val overlayAccessGranted: Boolean = false,

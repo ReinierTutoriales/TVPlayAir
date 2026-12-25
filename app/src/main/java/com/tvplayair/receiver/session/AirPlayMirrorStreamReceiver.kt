@@ -31,7 +31,7 @@ object AirPlayMirrorHeaderParser {
     const val PAYLOAD_TYPE_VIDEO = 0
     const val PAYLOAD_TYPE_CODEC_CONFIG = 1
     const val PAYLOAD_TYPE_HEARTBEAT = 2
-    const val MAX_MIRROR_PAYLOAD_BYTES = 480 * 1024 - MirrorFrameGate.PACKET_HEADER_BYTES
+    const val MAX_MIRROR_PAYLOAD_BYTES = NativeSharedMemory.MAX_VIDEO_PACKET_BYTES - MirrorFrameGate.PACKET_HEADER_BYTES
     private const val HVC1 = 0x68766331
     private const val HVCC = 0x68766343
     private const val VISUAL_SAMPLE_ENTRY_BYTES = 86
@@ -105,9 +105,9 @@ object AirPlayMirrorHeaderParser {
 }
 
 /**
- * Receives AirPlay Mirroring TCP video stream packets (default port 7100) inside :session
- * and feeds length-prefixed H.265/H.264 NAL units into the native SPSC video SharedRingBuffer
- * using a reusable DirectByteBuffer.
+ * Receives AirPlay Mirroring TCP video stream packets (default port 7100) inside :session.
+ * One thread reads the network into [MirrorStream] and another one moves the pictures to the native SPSC video
+ * SharedRingBuffer. A decoder that is late slows the sender down and never costs a picture.
  */
 class AirPlayMirrorStreamReceiver(
     private val onCodecConfigReady: (
@@ -120,6 +120,10 @@ class AirPlayMirrorStreamReceiver(
         const val DEFAULT_MIRROR_PORT = 7100
         private const val CLIENT_TIMEOUT_MS = 10_000
         private const val MIRROR_SOCKET_TIMEOUT_MS = 60_000
+        private const val NO_DECODER = "no_decoder"
+        private const val MAX_CONFIG_BYTES = 64 * 1024
+        // The sender can open the picture connection again when the size of its screen changes.
+        private const val REOPEN_TIMEOUT_MS = 1_500
 
         internal fun createCtrCipher(key16: ByteArray, iv16: ByteArray): Cipher =
             Cipher.getInstance("AES/CTR/NoPadding").apply {
@@ -163,15 +167,15 @@ class AirPlayMirrorStreamReceiver(
     private val streamLock = Any()
     private var activeClient: Socket? = null
     private var activeCloseReason: String? = null
+    private var activeCloseIsHandoff = false
     private var activeTrace: ConnectionTrace? = null
 
     internal fun shouldNotifyStreamEnded(
-        generation: Int, isCurrentClient: Boolean, deliberateClose: Boolean, receiverRunning: Boolean
-    ): Boolean = generation != 0 && isCurrentClient && !deliberateClose && receiverRunning
+        generation: Int, isCurrentClient: Boolean, handoff: Boolean, receiverRunning: Boolean
+    ): Boolean = generation != 0 && isCurrentClient && !handoff && receiverRunning
 
     private class ConnectionTrace {
         val startedMs = SystemClock.elapsedRealtime()
-        var generation = 0
         var packets = 0L
         @Volatile var lastVideoAtMs = -1L
         var reason = "loop_ended"
@@ -179,15 +183,29 @@ class AirPlayMirrorStreamReceiver(
     private var activeSetup: CipherSetup? = null
     private var pendingSetup: CipherSetup? = null
 
-    private data class CipherSetup(val owner: AirPlayConnectionCrypto, val connectionId: Long, val state: CipherState)
+    /** The connection of [activeSetup] ended without a goodbye. The sender may open it again. */
+    private var reopenable: CipherSetup? = null
+
+    private data class CipherSetup(
+        val owner: AirPlayConnectionCrypto,
+        val connectionId: Long,
+        val state: CipherState,
+        val picture: PictureState = PictureState()
+    )
+
+    private class PictureState {
+        var generation = 0
+        var hevc: Boolean? = null
+        var width = 0
+        var height = 0
+        var config: ByteArray? = null
+    }
 
     internal data class CipherCandidate(val name: String, val key16: ByteArray, val iv16: ByteArray)
 
     private class CipherState(var selected: Cipher?, var candidates: List<CipherCandidate>)
-    private val directPayload: ByteBuffer = ByteBuffer.allocateDirect(
-        AirPlayMirrorHeaderParser.MAX_MIRROR_PAYLOAD_BYTES
-    )
-    private val readChunk = ByteArray(8192)
+    private val stream = MirrorStream(nowMs = SystemClock::elapsedRealtime)
+    private var feedThread: Thread? = null
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -254,16 +272,17 @@ class AirPlayMirrorStreamReceiver(
             if (pendingSetup?.owner === owner) pendingSetup = null
             if (activeSetup?.owner === owner) {
                 Log.i(TAG, "Closing mirror TCP stream after its RTSP control ended")
-                closeActiveStream(reason)
+                closeActiveStream(reason, handoff = false)
             }
-        }
+            reopenable?.takeIf { it.owner === owner }?.picture?.generation
+        }?.let(::endReopenable)
     }
 
     @Synchronized
     fun start(port: Int = DEFAULT_MIRROR_PORT): Boolean {
         if (running.get()) return true
         // A retired accept thread still owns the reusable buffers and the SPSC producer.
-        if (acceptThread?.isAlive == true) return false
+        if (acceptThread?.isAlive == true || feedThread?.isAlive == true) return false
         val socket = runCatching {
             openAirPlayListener(port)
         }.onFailure {
@@ -273,6 +292,10 @@ class AirPlayMirrorStreamReceiver(
         serverSocket = socket
         running.set(true)
         acceptThread = Thread({ acceptLoop(socket) }, "TVPlayAir-MirrorTcp").apply {
+            isDaemon = true
+            start()
+        }
+        feedThread = Thread(::feedDecoder, "TVPlayAir-MirrorFeed").apply {
             isDaemon = true
             start()
         }
@@ -291,23 +314,54 @@ class AirPlayMirrorStreamReceiver(
             runCatching { it.join(500L) }
         }
         if (acceptThread?.isAlive != true) acceptThread = null
-        synchronized(streamLock) { pendingSetup = null }
+        feedThread?.let { runCatching { it.join(500L) } }
+        feedThread = null
+        stream.clear()
+        synchronized(streamLock) {
+            pendingSetup = null
+            reopenable = null
+        }
     }
 
-    internal fun closeActiveStream(reason: String) {
+    /** The control connection that owns the picture on the TV. */
+    internal fun activeOwner(): AirPlayConnectionCrypto? =
+        synchronized(streamLock) { activeSetup?.owner ?: reopenable?.owner }
+
+    /** With [handoff], whoever closes the stream already knows what the TV shows next. */
+    internal fun closeActiveStream(reason: String, handoff: Boolean = true) {
         synchronized(streamLock) {
+            if (handoff) reopenable = null
             activeClient?.let { socket ->
                 if (!socket.isClosed) {
                     activeCloseReason = reason
+                    activeCloseIsHandoff = handoff
                     runCatching { socket.close() }
                 }
             }
         }
     }
 
+    private fun endReopenable(generation: Int) {
+        val ended = synchronized(streamLock) {
+            val waiting = reopenable?.takeIf { it.picture.generation == generation }
+            if (waiting != null) reopenable = null
+            waiting != null
+        }
+        if (ended && running.get()) onStreamEnded(generation)
+    }
+
     private fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
-            val client = runCatching { socket.accept() }.getOrNull() ?: break
+            val waiting = synchronized(streamLock) { reopenable?.picture?.generation }
+            val client = try {
+                socket.soTimeout = if (waiting != null) REOPEN_TIMEOUT_MS else 0
+                socket.accept()
+            } catch (_: SocketTimeoutException) {
+                waiting?.let(::endReopenable)
+                continue
+            } catch (_: IOException) {
+                break
+            }
             val trace = ConnectionTrace()
             val setup = synchronized(streamLock) {
                 if (socket.isClosed) {
@@ -316,53 +370,58 @@ class AirPlayMirrorStreamReceiver(
                 }
                 activeClient = client
                 activeCloseReason = null
+                activeCloseIsHandoff = false
                 activeTrace = trace
-                pendingSetup.also {
+                (pendingSetup ?: reopenable).also {
                     activeSetup = it
                     pendingSetup = null
+                    reopenable = null
                 }
             }
+            val picture = setup?.picture ?: PictureState()
             try {
-                handleMirrorClient(client, setup?.state ?: CipherState(null, emptyList()), trace)
+                handleMirrorClient(client, setup?.state ?: CipherState(null, emptyList()), picture, trace)
             } catch (_: SocketTimeoutException) {
                 trace.reason = "read_timeout"
             } catch (error: IOException) {
                 trace.reason = error.javaClass.simpleName
             } finally {
-                val (reason, unexpectedEnd) = synchronized(streamLock) {
+                val (reason, ended) = synchronized(streamLock) {
                     val isCurrent = activeClient === client
-                    val deliberateClose = activeCloseReason != null
+                    val closedHere = activeCloseReason != null || trace.reason == NO_DECODER
                     val reason = if (isCurrent) activeCloseReason ?: trace.reason else trace.reason
+                    val notify = shouldNotifyStreamEnded(
+                        picture.generation, isCurrent, activeCloseIsHandoff, running.get()
+                    )
+                    val mayReopen = notify && !closedHere && setup != null && pendingSetup == null
                     if (isCurrent) {
+                        if (mayReopen) reopenable = setup
                         activeClient = null
                         activeSetup = null
                         activeCloseReason = null
                         activeTrace = null
                     }
-                    reason to shouldNotifyStreamEnded(trace.generation, isCurrent, deliberateClose, running.get())
+                    reason to (notify && !mayReopen)
                 }
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                    "route=mirror_transport generation=${trace.generation} event=closed reason=$reason " +
+                    "route=mirror_transport generation=${picture.generation} event=closed reason=$reason " +
                         "packets=${trace.packets} elapsedMs=${SystemClock.elapsedRealtime() - trace.startedMs}")
-                // client.use closes the socket before this finally block; socket.isClosed
-                // cannot distinguish EOF from an intentional shutdown.
-                if (unexpectedEnd) onStreamEnded(trace.generation)
+                if (ended) onStreamEnded(picture.generation)
             }
         }
     }
 
-    private fun handleMirrorClient(client: Socket, cipherState: CipherState, trace: ConnectionTrace) {
+    private fun handleMirrorClient(
+        client: Socket, cipherState: CipherState, picture: PictureState, trace: ConnectionTrace
+    ) {
         val headerScratch = ByteArray(AirPlayMirrorHeaderParser.HEADER_BYTES)
-        var streamIsHevc: Boolean? = null
-        var streamWidth = 0
-        var streamHeight = 0
-        var streamConfig: ByteArray? = null
-        var spsDimensions: Pair<Int, Int>? = null
+        // Parameters that changed without a new size travel in front of the next picture.
+        var newParameters: ByteArray? = null
         client.use { sock ->
             sock.soTimeout = MIRROR_SOCKET_TIMEOUT_MS
             sock.tcpNoDelay = true
-            Log.i(TAG, "Mirror TCP client connected from ${sock.inetAddress?.hostAddress}")
-            val input = BufferedInputStream(sock.getInputStream())
+            Log.i(TAG, "Mirror TCP client connected")
+            val input = BufferedInputStream(sock.getInputStream(), 64 * 1024)
             while (running.get() && !sock.isClosed) {
                 if (!readExact(input, headerScratch, AirPlayMirrorHeaderParser.HEADER_BYTES)) {
                     trace.reason = "header_eof"
@@ -383,61 +442,115 @@ class AirPlayMirrorStreamReceiver(
                     trace.lastVideoAtMs = SystemClock.elapsedRealtime()
                 }
                 if (header.payloadSize == 0) continue
-                val isVideo = header.payloadType == AirPlayMirrorHeaderParser.PAYLOAD_TYPE_VIDEO
-                val isConfig = header.payloadType == AirPlayMirrorHeaderParser.PAYLOAD_TYPE_CODEC_CONFIG
-                if (!readIntoDirectBuffer(input, header.payloadSize, cipherState.takeIf { isVideo })) {
-                    trace.reason = "payload_eof"
-                    break
-                }
+                val payload = ByteArray(header.payloadSize)
+                if (!readExact(input, payload, payload.size)) throw EOFException("Missing mirror payload")
                 if (sock.isClosed) break
-                if (isConfig) {
-                    val payload = AirPlayMirrorHeaderParser.unwrapCodecConfig(directPayload) ?: continue
-                    val isHevc = AirPlayMirrorHeaderParser.isHevcCodecConfig(payload) ?: continue
-                    val codecConfig = NativeSharedMemory.nativeConvertMirrorCodecConfig(
-                        payload, payload.remaining(), isHevc
-                    ) ?: continue
-                    val sameConfig = streamIsHevc == isHevc && streamConfig.contentEquals(codecConfig)
-                    if (!sameConfig) {
-                        spsDimensions = mirrorSpsDimensions(codecConfig, isHevc)
+                when (header.payloadType) {
+                    AirPlayMirrorHeaderParser.PAYLOAD_TYPE_CODEC_CONFIG ->
+                        readConfig(sock, payload, header, picture)?.let { newParameters = it }
+                    AirPlayMirrorHeaderParser.PAYLOAD_TYPE_VIDEO -> {
+                        val units = decrypt(payload, cipherState)
+                        if (units == null) {
+                            trace.reason = "unknown_key"
+                            break
+                        }
+                        val hevc = picture.hevc ?: continue
+                        val nowMs = SystemClock.elapsedRealtime()
+                        trace.lastVideoAtMs = nowMs
+                        val packetCount = ++trace.packets
+                        if (packetCount == 1L || packetCount % 600L == 0L) {
+                            Log.i(TAG, "Mirror TCP rx: packets=$packetCount size=${units.size} gen=${picture.generation}")
+                        }
+                        val frame = MirrorFrame(
+                            newParameters?.let { it + units } ?: units,
+                            header.ptsUs, picture.generation, hevc, MirrorStream.isKeyFrame(units, hevc), nowMs
+                        )
+                        newParameters = null
+                        if (!stream.offer(frame) { running.get() && !sock.isClosed }) {
+                            trace.reason = NO_DECODER
+                            break
+                        }
                     }
-                    val width = spsDimensions?.first ?: header.width
-                    val height = spsDimensions?.second ?: header.height
-                    if (sameConfig && streamWidth == width && streamHeight == height) continue
+                }
+            }
+        }
+    }
 
-                    val opensProjection = streamConfig == null
-                    streamIsHevc = isHevc
-                    streamWidth = width
-                    streamHeight = height
-                    streamConfig = codecConfig
-                    trace.generation = videoGeneration.incrementAndGet()
-                    // Publish codec setup even if the frame ring is full or the mirror is suspended.
-                    Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                        "route=mirror_transport generation=${trace.generation} event=config " +
-                            "width=$streamWidth height=$streamHeight hevc=$isHevc " +
-                            "header=${header.width}x${header.height} source=${if (spsDimensions != null) "sps" else "header"}")
-                    onCodecConfigReady(sock, isHevc, streamWidth, streamHeight, trace.generation, codecConfig, opensProjection)
-                    continue
-                }
-                val isHevc = streamIsHevc ?: continue
-                if (!isVideo) continue
-                trace.lastVideoAtMs = SystemClock.elapsedRealtime()
-                val packetCount = ++trace.packets
-                if (packetCount == 1L || packetCount % 120L == 0L) {
-                    Log.i(TAG, "Mirror TCP rx: packets=$packetCount size=${header.payloadSize} gen=${trace.generation}")
-                }
-                val writeRes = NativeSharedMemory.nativeWriteVideoFrame(
-                    directBuffer = directPayload,
-                    size = directPayload.remaining(),
-                    ptsUs = header.ptsUs,
-                    isHevc = isHevc,
-                    isLengthPrefixed = true,
-                    generationId = trace.generation,
-                    extraFlags = 0
-                )
-                if (writeRes != NativeSharedMemory.VIDEO_WRITE_OK &&
-                    (packetCount <= 3L || packetCount % 60L == 0L)
-                ) {
-                    Log.w(TAG, "nativeWriteVideoFrame failed: res=$writeRes size=${header.payloadSize}")
+    /** Announces a new size or codec. Returns the parameters when only they changed. */
+    private fun readConfig(
+        sock: Socket, data: ByteArray, header: AirPlayMirrorHeader, picture: PictureState
+    ): ByteArray? {
+        if (data.size > MAX_CONFIG_BYTES) return null
+        val direct = ByteBuffer.allocateDirect(data.size).put(data).apply { flip() }
+        val payload = AirPlayMirrorHeaderParser.unwrapCodecConfig(direct) ?: return null
+        val isHevc = AirPlayMirrorHeaderParser.isHevcCodecConfig(payload) ?: return null
+        val codecConfig = NativeSharedMemory.nativeConvertMirrorCodecConfig(
+            payload, payload.remaining(), isHevc
+        ) ?: return null
+        val spsDimensions = mirrorSpsDimensions(codecConfig, isHevc)
+        val width = spsDimensions?.first ?: header.width
+        val height = spsDimensions?.second ?: header.height
+        val sameConfig = picture.config.contentEquals(codecConfig)
+        if (picture.hevc == isHevc && picture.width == width && picture.height == height) {
+            // iOS repeats the configuration. A new decoder for it would lose the picture for a moment.
+            picture.config = codecConfig
+            return if (sameConfig) null else MirrorStream.lengthPrefixed(codecConfig)
+        }
+
+        val opensProjection = picture.config == null
+        picture.hevc = isHevc
+        picture.width = width
+        picture.height = height
+        picture.config = codecConfig
+        picture.generation = videoGeneration.incrementAndGet()
+        stream.clear()
+        // Publish codec setup even if the frame ring is full or the mirror is suspended.
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+            "route=mirror_transport generation=${picture.generation} event=config " +
+                "width=$width height=$height hevc=$isHevc " +
+                "header=${header.width}x${header.height} source=${if (spsDimensions != null) "sps" else "header"}")
+        onCodecConfigReady(sock, isHevc, width, height, picture.generation, codecConfig, opensProjection)
+        return null
+    }
+
+    /** Moves the pictures to the decoder, and starts again from the last key frame when it asks. */
+    private fun feedDecoder() {
+        val buffer = ByteBuffer.allocateDirect(AirPlayMirrorHeaderParser.MAX_MIRROR_PAYLOAD_BYTES)
+        var loaded: MirrorFrame? = null
+        var restarts = NativeSharedMemory.nativeVideoRestartRequests()
+        while (running.get()) {
+            val requested = NativeSharedMemory.nativeVideoRestartRequests()
+            if (requested != restarts) {
+                restarts = requested
+                val available = stream.restart()
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=mirror_transport event=restart available=$available")
+            }
+            val next = stream.peek(waitMs = 20L)
+            if (next == null) {
+                loaded = null
+                continue
+            }
+            val frame = next.frame
+            if (loaded !== frame) {
+                buffer.clear()
+                if (frame.data.size <= buffer.capacity()) buffer.put(frame.data)
+                buffer.flip()
+                loaded = frame
+            }
+            when (val result = NativeSharedMemory.nativeWriteVideoFrame(
+                directBuffer = buffer,
+                size = buffer.remaining(),
+                ptsUs = frame.ptsUs,
+                isHevc = frame.hevc,
+                isLengthPrefixed = true,
+                generationId = frame.generation,
+                extraFlags = if (next.outdated) MirrorFrameGate.FLAG_OUTDATED else 0
+            )) {
+                NativeSharedMemory.VIDEO_WRITE_OK -> stream.advance(frame)
+                NativeSharedMemory.VIDEO_WRITE_FULL -> Thread.sleep(2L)
+                else -> {
+                    Log.w(TAG, "Unreadable picture: result=$result size=${frame.data.size}")
+                    stream.advance(frame)
                 }
             }
         }
@@ -456,48 +569,19 @@ class AirPlayMirrorStreamReceiver(
         return true
     }
 
-    private fun readIntoDirectBuffer(
-        input: BufferedInputStream,
-        length: Int,
-        cipherState: CipherState?
-    ): Boolean {
-        directPayload.clear()
-        val candidates = cipherState?.candidates.orEmpty()
-        if (candidates.isNotEmpty()) {
-            val encryptedPacket = ByteArray(length)
-            if (!readExact(input, encryptedPacket, length)) throw EOFException("Missing mirror payload")
-            val match = selectCtrCandidate(encryptedPacket, length, candidates)
-            if (match != null && cipherState != null) {
-                val (selectedName, selectedCipher, selectedPlain) = match
-                cipherState.selected = selectedCipher
-                cipherState.candidates = emptyList()
-                Log.i(TAG, "Selected mirror AES-CTR candidate: $selectedName (len=$length)")
-                directPayload.put(selectedPlain)
-            } else {
-                Log.w(TAG, "No mirror AES-CTR candidate matched NAL framing (len=$length)")
-                return false
-            }
-            directPayload.flip()
-            return true
+    /** Returns null when no key of the session opens the stream. */
+    private fun decrypt(data: ByteArray, state: CipherState): ByteArray? {
+        state.selected?.let { return it.update(data) }
+        if (state.candidates.isEmpty()) return data
+        val match = selectCtrCandidate(data, data.size, state.candidates)
+        if (match == null) {
+            Log.w(TAG, "No mirror AES-CTR candidate matched NAL framing (len=${data.size})")
+            return null
         }
-
-        val cipher = cipherState?.selected
-        var remaining = length
-        while (remaining > 0) {
-            val toRead = remaining.coerceAtMost(readChunk.size)
-            val n = input.read(readChunk, 0, toRead)
-            if (n < 0) throw EOFException("Incomplete mirror payload")
-            if (cipher != null) {
-                val plain = cipher.update(readChunk, 0, n)
-                if (plain != null && plain.isNotEmpty()) {
-                    directPayload.put(plain)
-                }
-            } else {
-                directPayload.put(readChunk, 0, n)
-            }
-            remaining -= n
-        }
-        directPayload.flip()
-        return true
+        val (name, cipher, plain) = match
+        state.selected = cipher
+        state.candidates = emptyList()
+        Log.i(TAG, "Selected mirror AES-CTR candidate: $name (len=${data.size})")
+        return plain
     }
 }

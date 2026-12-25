@@ -263,6 +263,11 @@ class SessionConnection(
         if (playbackId != 0L) runCatching { service?.finishDirectPlayback(source, playbackId, endedNaturally) }
     }
 
+    fun stopMirroring() {
+        val source = activeCallback ?: return
+        runCatching { service?.stopMirroring(source) }
+    }
+
     /** [audioGeneration] is null for the video that plays now. */
     fun sendDacpCommand(audioGeneration: Int?, command: String) {
         val source = activeCallback ?: return

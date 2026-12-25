@@ -229,6 +229,11 @@ class AirPlayDirectHttpServer(
             startDirectPlayback(sessionKey, item.copy(startPosition = position), explicit = false)
         }
 
+    /** Closing the control connection is what tells the phone that mirroring ended. */
+    override fun stopMirroring() {
+        mirrorReceiver.activeOwner()?.let(raopRtspServer::disconnect)
+    }
+
     override fun currentGenerationId(): Int = generationId.get()
 
     private fun acceptLoop(socket: ServerSocket) {

@@ -200,11 +200,11 @@ class TvOverlayStateTest {
     @Test
     fun togglesResolutionAndHevcPresets() {
         val initial = TvOverlayState()
-        assertEquals(ResolutionPreset.UHD_4K, initial.resolutionPreset)
+        assertEquals(ResolutionPreset.FHD_1080P, initial.resolutionPreset)
         assertTrue(initial.hevcEnabled)
 
         val toggled = initial.toggleResolution().toggleHevc()
-        assertEquals(ResolutionPreset.FHD_1080P, toggled.resolutionPreset)
+        assertEquals(ResolutionPreset.UHD_4K, toggled.resolutionPreset)
         assertFalse(toggled.hevcEnabled)
     }
 

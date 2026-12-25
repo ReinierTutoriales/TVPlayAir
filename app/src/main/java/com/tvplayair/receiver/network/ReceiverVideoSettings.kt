@@ -19,7 +19,7 @@ internal data class ReceiverVideoSettings(val resolution: ResolutionPreset, val 
             val preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val saved = preferences.getString(RESOLUTION, null)
             val resolution = ResolutionPreset.entries.firstOrNull { it.name == saved }
-                ?: ResolutionPreset.UHD_4K
+                ?: ResolutionPreset.FHD_1080P
             return ReceiverVideoSettings(resolution, preferences.getBoolean(HEVC, true))
         }
     }

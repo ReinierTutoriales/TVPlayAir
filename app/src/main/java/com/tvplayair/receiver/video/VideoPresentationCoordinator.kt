@@ -37,7 +37,7 @@ interface AudioHandoffController {
 }
 
 interface MirrorVideoEngine {
-    fun start(discardPendingFrames: Boolean = false): Boolean
+    fun start(): Boolean
     fun stopAndRelease()
 
     /** Returns true if released now. Otherwise invokes the callback on the presentation thread. */
@@ -106,7 +106,6 @@ class VideoPresentationCoordinator(
     var state: PresentationState = PresentationState.IDLE
         private set
     private var resumeMirrorAfterDirect = false
-    private var discardMirrorFrames = false
     private var directPlaybackId: Long? = null
     private class DirectHandoff(var video: DirectPlaybackStart) {
         var seekPositionSec: Double? = null
@@ -204,18 +203,17 @@ class VideoPresentationCoordinator(
     private fun restoreAfterDirect(senderStop: Boolean = false) {
         cancelPendingDirectHandoff()
         if (resumeMirrorAfterDirect) {
-            switchToMirror(discardPendingFrames = true)
+            switchToMirror()
         } else {
             returnToStandbyFromDirect(senderStop)
         }
     }
 
-    private fun switchToMirror(discardPendingFrames: Boolean = false): Boolean {
+    private fun switchToMirror(): Boolean {
         cancelPendingDirectHandoff()
         resumeMirrorAfterDirect = false
         directPlaybackId = null
         state = PresentationState.SWITCHING_TO_MIRROR
-        discardMirrorFrames = discardPendingFrames
         directEngine.stopAndClear(releasePlayer = true)
         surfaceController.showMirrorSurface()
         val started = startOnMirrorSurface()
@@ -225,8 +223,7 @@ class VideoPresentationCoordinator(
 
     private fun startOnMirrorSurface(): Boolean {
         if (!surfaceController.hasMirrorSurface()) return true
-        val started = mirrorEngine.start(discardMirrorFrames)
-        discardMirrorFrames = false
+        val started = mirrorEngine.start()
         if (!started) surfaceController.hideAllSurfaces()
         state = if (started) PresentationState.MIRROR_PREPARING else PresentationState.RECOVERING
         return started

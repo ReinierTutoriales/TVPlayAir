@@ -91,6 +91,7 @@ internal class RaopRtspServer(
     }
     private val audioReceiver = RaopAudioRtpReceiver(onPcm = onPcm)
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
+    private val controlSockets = java.util.concurrent.ConcurrentHashMap<AirPlayConnectionCrypto, Socket>()
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->
         activeSockets.any { !it.isClosed && it.inetAddress == peer }
     }
@@ -179,6 +180,7 @@ internal class RaopRtspServer(
         val peer = socket.inetAddress?.hostAddress ?: "unknown"
         val source = crypto
         var endReason = "rtsp_server_stopped"
+        controlSockets[source] = socket
         try {
             socket.soTimeout = CLIENT_SO_TIMEOUT_MS
             val output = socket.getOutputStream()
@@ -269,8 +271,14 @@ internal class RaopRtspServer(
             endReason = "rtsp_internal_error"
             Log.e(TAG, "RTSP connection failed for $peer", error)
         } finally {
+            controlSockets.remove(source)
             endControlSession(source, endReason)
         }
+    }
+
+    /** Its reader then ends the media of this sender. */
+    internal fun disconnect(source: AirPlayConnectionCrypto) {
+        controlSockets[source]?.let { runCatching { it.close() } }
     }
 
     internal fun endControlSession(source: AirPlayConnectionCrypto, reason: String) {

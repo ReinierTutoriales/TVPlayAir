@@ -32,9 +32,12 @@ public:
         return ring_.readPacket(dst, capacity, size, generation);
     }
 
-    void discardPending(int64_t epoch) {
+    // The producer sends the stream again from its last key frame.
+    void requestRestart(int64_t epoch) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (epoch == epoch_) ring_.discardPending();
+        if (epoch != epoch_) return;
+        ring_.discardPending();
+        ring_.requestRestart();
     }
 
 private:

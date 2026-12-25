@@ -249,11 +249,9 @@ class VideoPresentationCoordinatorTest {
         var failStart = false
         var deferStop = false
         var releaseCallback: (() -> Unit)? = null
-        var discardedPendingFrames = false
 
-        override fun start(discardPendingFrames: Boolean): Boolean {
+        override fun start(): Boolean {
             events += "mirror.start"
-            discardedPendingFrames = discardPendingFrames
             return !failStart
         }
 
@@ -582,7 +580,6 @@ class VideoPresentationCoordinatorTest {
 
         assertTrue(coordinator.finishDirectPlayback(1, senderStop = true))
         assertEquals(PresentationState.MIRROR_PREPARING, coordinator.state)
-        assertTrue(mirror.discardedPendingFrames)
         assertEquals(
             listOf("direct.release", "surface.showMirror", "mirror.start", "audio.pausedForExternal(false)"),
             events

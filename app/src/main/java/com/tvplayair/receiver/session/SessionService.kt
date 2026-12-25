@@ -388,6 +388,13 @@ class SessionService : Service() {
             protocolEngine.finishDirectPlayback(playbackId, endedNaturally)
         }
 
+        override fun stopMirroring(source: ITvPlayCallback) {
+            synchronized(callbackLock) {
+                if (callback?.asBinder() != source.asBinder()) return
+            }
+            protocolEngine.stopMirroring()
+        }
+
         override fun sendDacpCommand(source: ITvPlayCallback, audioGeneration: Int, command: String) {
             val owner = source.asBinder()
             synchronized(callbackLock) {

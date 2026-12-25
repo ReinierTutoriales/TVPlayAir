@@ -10,6 +10,8 @@ class MirrorFrameGate {
         const val PACKET_HEADER_BYTES = 16
         const val FLAG_CODEC_CONFIG = 1 shl 0
         const val FLAG_KEY_FRAME = 1 shl 1
+        /** Only later pictures need it. The person must not see it. */
+        const val FLAG_OUTDATED = 1 shl 2
     }
 
     private var cachedCodecConfig: ByteArray? = null
