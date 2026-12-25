@@ -172,6 +172,64 @@ internal class PcmResampler {
 }
 
 /**
+ * Fills the time of lost audio, so that the reserve of the player does not shrink with each lost packet.
+ * It plays the last audio backwards while it fades out, and blends the next audio in. Both ends join
+ * without a click. Samples are interleaved stereo.
+ */
+internal class LostAudioFiller {
+    private companion object {
+        const val CHANNELS = PcmResampler.CHANNELS
+        const val HISTORY_FRAMES = 2_048
+        const val FADE_FRAMES = 2_205
+        const val BLEND_FRAMES = 128
+    }
+
+    private val history = ShortArray(HISTORY_FRAMES * CHANNELS)
+    private var historyFrames = 0
+    private var filledFrames = 0
+
+    fun reset() {
+        historyFrames = 0
+        filledFrames = 0
+    }
+
+    /** Call with all the audio that arrives, before it is played. */
+    fun onAudio(samples: ShortArray, frames: Int) {
+        if (filledFrames > 0) {
+            val blend = minOf(BLEND_FRAMES, frames)
+            for (frame in 0 until blend) {
+                for (channel in 0 until CHANNELS) {
+                    val at = frame * CHANNELS + channel
+                    samples[at] = (filler(filledFrames + frame, channel) * (blend - frame) / blend +
+                        samples[at] * frame / blend).toShort()
+                }
+            }
+            filledFrames = 0
+        }
+        val kept = minOf(HISTORY_FRAMES, frames)
+        samples.copyInto(history, 0, (frames - kept) * CHANNELS, frames * CHANNELS)
+        historyFrames = kept
+    }
+
+    fun fill(destination: ShortArray, frames: Int) {
+        for (frame in 0 until frames) {
+            for (channel in 0 until CHANNELS) {
+                destination[frame * CHANNELS + channel] = filler(filledFrames + frame, channel).toShort()
+            }
+        }
+        filledFrames += frames
+    }
+
+    /** The last audio backwards, then forwards, and so on. */
+    private fun filler(position: Int, channel: Int): Int {
+        if (historyFrames == 0 || position >= FADE_FRAMES) return 0
+        val within = position % (2 * historyFrames)
+        val frame = if (within < historyFrames) historyFrames - 1 - within else within - historyFrames
+        return history[frame * CHANNELS + channel] * (FADE_FRAMES - position) / FADE_FRAMES
+    }
+}
+
+/**
  * Decodes incoming RAOP audio payloads (ALAC via native Apple decoder, AAC-LC / AAC-ELD via
  * MediaCodec, or L16 PCM) inside :session and writes normalized 16-bit / 48 kHz stereo PCM
  * into gProducerAudio.
@@ -185,6 +243,7 @@ class RaopAudioDecoder(
         private const val MAX_RESAMPLED_FRAMES =
             MAX_PCM_FRAMES * PcmResampler.TARGET_SAMPLE_RATE / PcmResampler.MIN_SOURCE_SAMPLE_RATE
         private const val DEQUEUE_TIMEOUT_US = 2_000L
+        private const val MAX_CONCEALED_MS = 200
         private const val AAC_RESTART_INTERVAL_PACKETS = 100
 
         fun defaultAudioSpecificConfig(
@@ -247,10 +306,13 @@ class RaopAudioDecoder(
     @Synchronized
     fun pcmStats(): String =
         "pcmProduced=$producedFrames pcmQueued=$queuedFrames " +
-            "pcmRejected=${producedFrames - queuedFrames} decodeFailures=$decodeFailures aacInputDrops=$aacInputDrops"
+            "pcmRejected=${producedFrames - queuedFrames} decodeFailures=$decodeFailures aacInputDrops=$aacInputDrops " +
+            "concealed=$concealedFrames"
 
     private val srcSamples = ShortArray(MAX_PCM_FRAMES * PcmResampler.CHANNELS)
     private val resampler = PcmResampler()
+    private val lostAudio = LostAudioFiller()
+    private var concealedFrames = 0L
     private var resamplerGeneration: Int? = null
     private val resampledSamples = ShortArray(MAX_RESAMPLED_FRAMES * PcmResampler.CHANNELS)
     private val directOut: ByteBuffer = ByteBuffer
@@ -275,6 +337,7 @@ class RaopAudioDecoder(
         queuedFrames = 0L
         decodeFailures = 0L
         aacInputDrops = 0L
+        concealedFrames = 0L
 
         if (codec == RaopAudioCodec.PCM_L16_48K || codec == RaopAudioCodec.PCM_L16_44K1) {
             Log.i(TAG, "Configured PCM decoder ($codec @ $inputSampleRate Hz)")
@@ -413,6 +476,24 @@ class RaopAudioDecoder(
         }
     }
 
+    /** Plays [frames] of the source rate in place of audio that never arrived. */
+    @Synchronized
+    fun conceal(frames: Int, generationId: Int) {
+        if (!configured || resamplerGeneration != generationId) return
+        val rate = if (mediaCodec != null) aacOutputRate else inputSampleRate
+        if (frames <= 0 || frames > rate * MAX_CONCEALED_MS / 1_000) return
+        // With an empty ring the player was already silent for that time. More audio would only add delay.
+        if (NativeSharedMemory.nativeGetAudioRingFillPercent() <= 0) return
+        concealedFrames += frames
+        var remaining = frames
+        while (remaining > 0) {
+            val part = minOf(remaining, MAX_PCM_FRAMES)
+            lostAudio.fill(srcSamples, part)
+            publishPcm(part, generationId, 0L, rate)
+            remaining -= part
+        }
+    }
+
     private fun decodeAac(
         decoder: MediaCodec, payload: ByteArray, offset: Int, length: Int, generationId: Int, senderTimeUs: Long
     ) {
@@ -499,8 +580,14 @@ class RaopAudioDecoder(
     ) {
         if (resamplerGeneration != generationId) {
             resampler.reset()
+            lostAudio.reset()
             resamplerGeneration = generationId
         }
+        lostAudio.onAudio(srcSamples, srcFrames)
+        publishPcm(srcFrames, generationId, senderTimeUs, srcRate)
+    }
+
+    private fun publishPcm(srcFrames: Int, generationId: Int, senderTimeUs: Long, srcRate: Int) {
         val driftPpm = PcmResampler.computeDriftPpm(NativeSharedMemory.nativeGetAudioRingFillPercent())
         val outFrames = resampler.resampleStereoI16(
             src = srcSamples,

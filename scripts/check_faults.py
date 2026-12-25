@@ -166,7 +166,7 @@ def main():
     def heard(name, action, longest, hold=20.0, screen=None, sound="A", within=4.0):
         """[longest] is the longest silence allowed after the first [within] seconds."""
         began = time.monotonic()
-        check.step(name, action, screen, sound, within=within, hold=hold)
+        check.step(name, action, screen, None if longest > 1 else sound, within=within, hold=hold)
         limits.append((name, began + within, time.monotonic() - 0.3, longest))
 
     def network(change, resends=True):
@@ -208,7 +208,7 @@ def main():
             for name, change, resends, longest in (
                 ("3 % of the packets are lost and sent again", lambda: lose(0.03), True, 0.2),
                 ("10 % of the packets are lost and sent again", lambda: lose(0.10), True, 0.3),
-                ("3 % of the packets are lost for ever", lambda: lose(0.03), False, 0.5),
+                ("3 % of the packets are lost for ever", lambda: lose(0.03), False, 0.0),
                 ("packets arrive in the wrong order", lambda: swap, True, 0.2),
                 ("packets arrive together every 150 ms", lambda: bursts(0.15), True, 0.2),
                 ("the Wi-Fi fails 0.3 s in every 5 s", lambda: outages(5, 0.3), True, 0.8),
@@ -261,13 +261,14 @@ def main():
     for name, start, end, longest in limits:
         part = [sample for sample in sounds if start <= sample[0] < end]
         silent = [run[2] - run[1] + WINDOW for run in runs(part) if run[0] == "silence"]
-        check.expect(f"{name}: silences of {longest} s at most", max(silent, default=0) <= longest + 0.01,
+        check.expect(f"{name}: silences of {longest} s at most",
+                     any(sample[1] == "A" for sample in part) and max(silent, default=0) <= longest + 0.01,
                      f"longest {max(silent, default=0):.1f}s, {len(silent)} silences, {sum(silent):.1f}s in total")
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
     print("\n".join([line for line in log.splitlines() if re.search(
-        r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe", line)][:400]))
+        r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe|concealed=", line)][:600]))
     sys.exit(1 if failures else 0)
 
 
