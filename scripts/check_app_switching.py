@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Changes between apps on a simulated iPhone and checks what an Android TV emulator shows and plays.
+
+Usage: check_app_switching.py app.apk output-directory
+Start the emulator with QEMU_AUDIO_DRV=wav and QEMU_WAV_PATH set to the --sound file.
+Needs ffmpeg, numpy and cryptography.
+Each app has its own color and tone, so every moment of the picture and the sound names the app it comes from.
+"""
+import argparse
+import functools
+import http.server
+import os
+import re
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from fake_iphone import App, Music, Phone, Video
+
+PACKAGE = "com.tvplayair.receiver"
+WINDOW = 0.1
+STALL = 1.0
+COLORS = {"red": (224, 40, 40), "green": (30, 170, 60), "blue": (40, 60, 230), "yellow": (230, 200, 30),
+          "magenta": (210, 40, 200)}
+MEDIA_PORT = 18_000
+
+
+def adb(*arguments, **options):
+    return subprocess.run(["adb", *arguments], capture_output=True, check=False, **options).stdout
+
+
+def shell(command):
+    return adb("shell", command).decode(errors="replace")
+
+
+class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    """The player asks for byte ranges, which http.server ignores."""
+
+    def do_GET(self):
+        path = Path(self.translate_path(self.path))
+        if not path.is_file():
+            self.send_error(404)
+            return
+        data = path.read_bytes()
+        wanted = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        start = int(wanted[1]) if wanted else 0
+        end = min(int(wanted[2]) if wanted and wanted[2] else len(data) - 1, len(data) - 1)
+        self.send_response(206 if wanted else 200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if wanted:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        self.end_headers()
+        try:
+            self.wfile.write(data[start:end + 1])
+        except OSError:
+            pass  # The player closes a request when it seeks or stops.
+
+    def log_message(self, *_):
+        pass
+
+
+class Tv:
+    """Records the picture and the sound of the emulator with the time of each sample."""
+
+    def __init__(self, apps, sound):
+        self.apps = apps
+        self.pictures = []
+        self.recording = True
+        self.sound = sound
+        self.chunks = []
+        self.started = time.monotonic()
+        self.threads = [threading.Thread(target=target, daemon=True) for target in (self._listen, self._watch)]
+        for thread in self.threads:
+            thread.start()
+
+    def _listen(self):
+        # The emulator writes nothing while the TV is silent, so the time comes from each new piece.
+        with open(self.sound, "rb") as file:
+            header = b""
+            while len(header) < 44 and self.recording:
+                header += file.read(44 - len(header))
+                time.sleep(0.02)
+            self.channels, self.rate = struct.unpack("<HI", header[22:28])
+            file.seek(0, 2)
+            file.seek(file.tell() // 4 * 4)
+            while self.recording:
+                # The emulator starts the file again when it opens its sound output again.
+                if os.fstat(file.fileno()).st_size < file.tell():
+                    file.seek(44)
+                if chunk := file.read():
+                    self.chunks.append((time.monotonic(), chunk))
+                time.sleep(0.02)
+
+    def _watch(self):
+        while self.recording:
+            at = time.monotonic()
+            raw = adb("exec-out", "screencap")
+            if len(raw) < 16:
+                continue
+            width, height = np.frombuffer(raw, "<u4", 2)
+            frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
+            frame = frame.reshape(height, width, 4)
+            # A point inside the cover that shows only the background on the standby screen.
+            x, y = int(width * 0.12), int(height * 0.6)
+            color = frame[y:y + 8, x:x + 8, :3].reshape(-1, 3).mean(axis=0)
+            self.pictures.append((at, self._picture(color), tuple(int(value) for value in color)))
+            # Without a pause the screenshots slow the emulator down.
+            time.sleep(0.1)
+
+    def _picture(self, color):
+        if color.max() < 28:
+            return "standby"
+        # The controls darken a video but keep its hue.
+        for app in self.apps:
+            if app.color in COLORS:
+                expected = np.array(COLORS[app.color])
+                if np.abs(color / color.max() - expected / expected.max()).max() < 0.2:
+                    return app.name
+        return "no cover" if color.max() < 80 else "other"
+
+    def stop(self):
+        self.recording = False
+        for thread in self.threads:
+            thread.join(5)
+        self.stopped = time.monotonic()
+
+    def sounds(self):
+        """The app heard in each window, as (time, name)."""
+        rate = self.rate
+        track = np.zeros(int((self.stopped - self.started + 1) * rate))
+        cursor = 0
+        joined = b"".join(chunk for _, chunk in self.chunks)
+        peak = np.abs(np.frombuffer(joined[:len(joined) // 2 * 2], "<i2").astype(int)).max(initial=0)
+        print(f"Recorded sound: {len(joined)} bytes, {rate} Hz, {self.channels} channels, peak {peak}")
+        frame = 2 * self.channels
+        read = done = 0
+        stalls = []
+        for at, chunk in self.chunks:
+            read += len(chunk)
+            piece = np.frombuffer(joined[done * frame:read // frame * frame], "<i2")[::self.channels]
+            done = read // frame
+            # Small delays of this thread must not cut the sound into pieces.
+            position = int((at - self.started) * rate) - len(piece)
+            if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
+                # A TV without sound writes zeros first. Without them, the emulator itself fell behind.
+                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 100):cursor].any():
+                    stalls.append((cursor / rate, position / rate))
+                cursor = max(0, position)
+            piece = piece[:len(track) - cursor]
+            track[cursor:cursor + len(piece)] = piece
+            cursor += len(piece)
+        size = int(rate * WINDOW)
+        windows = track[:len(track) // size * size].reshape(-1, size) * np.hanning(size)
+        steps = np.arange(size) / rate
+        level = np.stack([
+            np.abs(windows @ np.exp(-2j * np.pi * app.hz * steps)) / size for app in self.apps
+        ], axis=1)
+        result = []
+        for index, values in enumerate(level):
+            best = int(values.argmax())
+            # The emulator starts with a low volume, where a tone has a peak of about 90. Silence is exactly 0.
+            result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 5 else "silence"))
+        for start, end in stalls:
+            first, last = int(start / WINDOW), min(int(end / WINDOW), len(result) - 1)
+            for index in range(max(first, 1), last + 1):
+                result[index] = (result[index][0], result[index - 1][1])
+        print(f"The emulator fell behind {len(stalls)} times, {max((b - a for a, b in stalls), default=0):.2f} s at most")
+        return result
+
+
+def runs(samples, ignore=0.0):
+    """Joins equal samples as [name, start, end]. Shorter moments of silence than [ignore] do not count."""
+    joined = []
+    for at, name, *_ in samples:
+        if joined and joined[-1][0] == name:
+            joined[-1][2] = at
+        else:
+            joined.append([name, at, at])
+    if ignore:
+        kept = [run for run in joined if run[0] != "silence" or run[2] - run[1] + WINDOW >= ignore]
+        if len(kept) != len(joined):
+            return runs([(at, name) for name, start, end in kept for at in (start, end)])
+    return joined
+
+
+class Check:
+    def __init__(self, tv, scale):
+        self.tv = tv
+        self.scale = scale
+        self.steps = []
+        self.notes = []
+
+    def step(self, name, action, screen, sound, within=4.0, hold=8.0):
+        print(f"... {name}", flush=True)
+        started = time.monotonic()
+        action()
+        time.sleep(max(0.0, started + hold - time.monotonic()))
+        self.steps.append((name, started, time.monotonic(), screen, sound, within))
+
+    def expect(self, name, passed, detail=""):
+        self.notes.append((bool(passed), name, detail))
+
+    def report(self):
+        failures = 0
+        sounds = self.tv.sounds()
+        for name, start, end, screen, sound, within in self.steps:
+            problems = []
+            line = []
+            for label, samples, expected, ignore in (
+                ("picture", self.tv.pictures, screen, 0.0), ("sound", sounds, sound, 0.35)
+            ):
+                part = runs([sample for sample in samples if start <= sample[0] < end - 0.2], ignore)
+                history = " > ".join(f"{run[0]} {run[1] - start:.1f}s" for run in part) or "nothing"
+                line.append(f"{label}: {history}")
+                if expected is None:
+                    continue
+                wrong = [run for run in part if run[0] != expected]
+                if not part or part[-1][0] != expected:
+                    problems.append(f"{label} is not {expected}")
+                elif wrong and wrong[-1][2] - start > within * self.scale:
+                    problems.append(f"{label} settles after {wrong[-1][2] - start:.1f}s")
+            failures += bool(problems)
+            print(f"{'FAIL ' if problems else 'OK   '} {name}{': ' if problems else ''}{'; '.join(problems)}")
+            for text in line:
+                print(f"        {text}")
+        for passed, name, detail in self.notes:
+            failures += not passed
+            print(f"{'OK   ' if passed else 'FAIL '} {name} {detail}")
+        print(f"{failures} check(s) failed")
+        return failures
+
+
+def make_media(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def run(*arguments):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *arguments], check=True)
+
+    def rgb(color):
+        return "0x%02x%02x%02x" % COLORS[color]
+
+    for color in ("red", "green", "magenta"):
+        run("-f", "lavfi", "-i", f"color={rgb(color)}:s=600x600", "-frames:v", "1", str(folder / f"{color}.jpg"))
+    for color, hz in (("blue", 660), ("yellow", 550)):
+        run("-f", "lavfi", "-i", f"color={rgb(color)}:s=640x360:r=25", "-f", "lavfi", "-i", f"sine=frequency={hz}",
+            "-af", "volume=6dB", "-t", "300", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-movflags", "+faststart", str(folder / f"{color}.mp4"))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("apk")
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
+    parser.add_argument("--idle", type=float, default=95, help="Seconds that the locked phone stays silent")
+    parser.add_argument("--scale", type=float, default=1.0, help="Multiplies the time limits on a slow computer")
+    options = parser.parse_args()
+    media = options.out / "media"
+    make_media(media)
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", MEDIA_PORT), functools.partial(RangeHandler, directory=str(media))
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def song(name, hz, color=None):
+        cover = (media / f"{color}.jpg").read_bytes() if color else None
+        return App(name, hz, color or "", f"Song {name}", f"Artist {name}", cover)
+
+    def film(name, hz, color):
+        return App(name, hz, color, video=f"http://10.0.2.2:{MEDIA_PORT}/{color}.mp4")
+
+    music_a, music_b, music_c = song("A", 440, "red"), song("B", 880, "green"), song("C", 1320, "magenta")
+    plain = song("no cover", 1100)
+    video_v, video_w = film("V", 660, "blue"), film("W", 550, "yellow")
+    apps = [music_a, music_b, music_c, plain, video_v, video_w]
+
+    subprocess.run(["adb", "install", "-r", "-g", options.apk], check=True, stdout=subprocess.DEVNULL)
+    shell(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW allow")
+    shell(f"dumpsys deviceidle whitelist +{PACKAGE}")
+    adb("logcat", "-G", "8M")
+    adb("logcat", "-c")
+    # Through the network of the emulator the phone has an address of its own, unlike with "adb forward".
+    udp_ports = iter(range(26_000, 27_000))
+
+    def open_udp(port):
+        host_port = next(udp_ports)
+        adb("emu", "redir", "add", f"udp:{host_port}:{port}")
+        return "127.0.0.1", host_port
+
+    for host_port, port in ((17_000, 7_000), (15_000, 5_000)):
+        adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
+    phone = Phone(17_000, 15_000, open_udp)
+    for app in apps:
+        phone.tone(app.hz)
+    phone.tone(0)
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    time.sleep(12)
+
+    tv = Tv(apps, options.sound)
+    check = Check(tv, options.scale)
+    session = {}
+
+    def music(app, **details):
+        def action():
+            if "music" not in session:
+                session["music"] = Music(phone)
+            session["music"].play(app, **details)
+        return action
+
+    def video(app, silent_music=True):
+        def action():
+            if silent_music and "music" in session:
+                session["music"].silence()
+            session["previous"] = session.get("video")
+            session["video"] = Video(phone, app)
+        return action
+
+    def screen_text():
+        shell("uiautomator dump /sdcard/ui.xml")
+        return shell("cat /sdcard/ui.xml")
+
+    try:
+        check.step("music A starts", music(music_a), "A", "A")
+        check.step("video V replaces music A", video(video_v), "V", "V", within=6)
+        check.step("music B replaces video V, which is never stopped", music(music_b), "B", "B")
+        check.step("music C replaces music B", music(music_c), "C", "C")
+        check.step("a song without a cover replaces music C", music(plain), "no cover", "no cover")
+        check.expect("the song without a cover shows its title", "Song no cover" in screen_text())
+        check.step("video W replaces it", video(video_w), "W", "W", within=6)
+        check.step("video V replaces video W", video(video_v), "V", "V", within=6)
+        check.step("the app of video W stops late", lambda: session["previous"].end(), "V", "V", within=1)
+        check.step("video V stops and nothing else plays", lambda: session["video"].end(), "standby", "silence")
+        check.step("music B starts after the videos", music(music_b), "B", "B")
+
+        check.step("music B pauses", lambda: session["music"].flush(), "B", "silence")
+        check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
+        check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")
+
+        check.step("video V starts again", video(video_v), "V", "V", within=6)
+        session["video"].locked = True
+        before = session["video"].position()
+        check.step("video V plays with a locked phone", lambda: None, "V", "V", within=1, hold=options.idle)
+        after = session["video"].position()
+        check.expect("the video kept its pace", abs(after - before - options.idle) < 4, f"{after - before:.1f}s")
+        check.step("video V pauses", lambda: session["video"].rate(0), "V", "silence")
+        check.step("the paused video waits for a locked phone", lambda: None, "V", "silence", hold=options.idle)
+        check.step("video V continues", lambda: session["video"].rate(1), "V", "V")
+
+        for number in range(3):
+            check.step(f"fast change {number + 1} to music A", music(music_a), None, None, hold=1.5)
+            check.step(f"fast change {number + 1} to video W", video(video_w), None, None, hold=1.5)
+            check.step(f"fast change {number + 1} to music C", music(music_c), None, None, hold=1.5)
+        check.step("the last fast change wins", music(music_b), "B", "B", hold=10)
+
+        shell("input keyevent KEYCODE_HOME")
+        time.sleep(3)
+        check.step("video V opens the minimized app", video(video_v), "V", "V", within=7, hold=10)
+        shell("input keyevent KEYCODE_HOME")
+        time.sleep(3)
+        check.step("music C opens the minimized app", music(music_c), "C", "C", within=5, hold=9)
+
+        old = session.pop("music")
+        check.step("music A comes on a new connection", music(music_a), "A", "A")
+        check.step("the old connection ends late", old.end, "A", "A", within=1)
+        check.step("the phone disconnects without saying so",
+                   lambda: session.pop("music").end(teardown=False), "standby", "silence")
+    except (OSError, RuntimeError) as error:
+        check.expect("the TV answers the phone", False, str(error))
+    finally:
+        tv.stop()
+        (options.out / "logcat.txt").write_bytes(adb("logcat", "-d", "-v", "time"))
+    sys.exit(1 if check.report() else 0)
+
+
+if __name__ == "__main__":
+    main()

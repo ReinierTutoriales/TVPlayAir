@@ -133,6 +133,51 @@ jobs:
           path: "*.png"
           if-no-files-found: ignore
 
+  app-switching:
+    needs: verify-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: ""
+      - name: Download the APK
+        uses: actions/download-artifact@v7.0.0
+        with:
+          name: tvplayair-debug-apk
+      - name: Start an Android TV emulator that records its sound
+        run: |
+          sudo apt-get update > /dev/null
+          sudo apt-get install -y ffmpeg python3-numpy python3-cryptography > /dev/null
+          sudo chmod 666 /dev/kvm
+          image="system-images;android-34;android-tv;x86"
+          sdkmanager --install "platform-tools" "emulator" "$image" > /dev/null
+          echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p
+          # The emulator only trusts an adb key that exists before it boots.
+          mkdir -p ~/.android
+          test -f ~/.android/adbkey || adb keygen ~/.android/adbkey
+          adb start-server
+          export QEMU_AUDIO_DRV=wav QEMU_WAV_PATH="$PWD/tv.wav"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 3 > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || {
+            tail -50 emulator.log
+            exit 1
+          }
+          sleep 5
+      - name: Check the picture and the sound while the apps of a simulated iPhone take turns
+        run: /usr/bin/python3 scripts/check_app_switching.py app-debug.apk out --sound tv.wav --idle 45
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: app-switching-log
+          path: out/logcat.txt
+          if-no-files-found: ignore
+
   verify-windows-installer:
     runs-on: windows-2025
     timeout-minutes: 5

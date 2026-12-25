@@ -59,4 +59,24 @@ class AudioTakeoverTest {
         now += 60_000
         assertTrue(play(5_000) != null)
     }
+
+    @Test
+    fun anotherSongReplacesTheVideoSooner() {
+        takeover.onVideoStarted()
+        now += 1_500
+        takeover.onAudioDescribed()
+        assertEquals(400, play(5_000))
+    }
+
+    @Test
+    fun theSongBeforeTheVideoDoesNotReplaceItWhenItsDescriptionIsLate() {
+        takeover.onVideoStarted()
+        now += 100
+        takeover.onAudioDescribed()
+        assertEquals(null, play(2_500))
+        // A description without sound is not a choice either.
+        now += 5_000
+        takeover.onAudioDescribed()
+        assertEquals(null, play(5_000, peak = 0))
+    }
 }
