@@ -33,3 +33,24 @@ jobs:
           adb logcat -d | grep -E "FATAL|AndroidRuntime.*(Exception|at com)|direct_startup" | tail -20
           cd shots
           for f in *.png; do ffmpeg -loglevel error -y -i $f -vf scale=1280:-1 -q:v 4 ${f%.png}.jpg; echo "@@BEGIN ${f%.png}"; base64 -w 3000 ${f%.png}.jpg; echo "@@END"; done
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download v0.2.1 --pattern '*.apk' --output old.apk --repo "$GITHUB_REPOSITORY"
+          p=com.tvplayair.receiver
+          cp app/build/outputs/apk/debug/app-debug.apk new.apk
+          for round in 1 2; do for name in old new; do
+            adb uninstall $p > /dev/null; adb install -g $name.apk > /dev/null
+            adb shell am start -W -n $p/.MainActivity > /dev/null; sleep 8
+            for i in 1 2 3 4 5 6; do adb shell am force-stop $p; sleep 2
+              echo "@@M $name start $(adb shell am start -W -n $p/.MainActivity | grep TotalTime)"; sleep 3; done
+            sleep 4
+            echo "@@M $name memory $(adb shell dumpsys meminfo $p | grep -m1 'TOTAL PSS')"
+            adb forward tcp:15000 tcp:5000 > /dev/null
+            python3 scripts/fake_music_sender.py --port 15000 --seconds 26 --title A --artist B > /dev/null &
+            sleep 10
+            pid=$(adb shell pidof $p)
+            cpu() { adb shell cat /proc/$pid/stat | awk '{print $14+$15}'; }
+            a=$(cpu); sleep 12; b=$(cpu)
+            echo "@@M $name music cpu $(( (b - a) * 10 / 12 )) ms/s"
+            wait %1 2>/dev/null || true; sleep 2
+          done; done

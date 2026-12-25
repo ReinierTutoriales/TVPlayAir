@@ -229,7 +229,7 @@ private fun StandbyCard(
                     modifier = Modifier.padding(top = 2.dp),
                     color = LocalContentColor.current.copy(alpha = 0.8f),
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }

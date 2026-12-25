@@ -62,6 +62,8 @@ private val SecondaryText = Color.White.copy(alpha = 0.78f)
 private val NoCoverBackdrop = Brush.verticalGradient(listOf(Color(0xFF20242F), Color(0xFF0A0B0F)))
 private val NoCover = Brush.linearGradient(listOf(Color(0xFF343A4A), Color(0xFF1D212B)))
 private const val COVER_FADE_MS = 450
+// Longer titles need more than two lines in the largest size.
+private const val LONG_TITLE = 40
 
 /** The blurred cover fills the screen. The sharp one is on the left and everything else on the right. */
 @Composable
@@ -100,10 +102,11 @@ internal fun TvNowPlayingScreen(
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = title ?: stringResource(R.string.audio_airplay),
-                        style = MaterialTheme.typography.displaySmall,
+                        style = if ((title?.length ?: 0) > LONG_TITLE) MaterialTheme.typography.headlineMedium
+                        else MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                     artist?.let {

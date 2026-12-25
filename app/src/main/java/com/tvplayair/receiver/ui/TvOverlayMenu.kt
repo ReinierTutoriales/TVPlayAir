@@ -322,13 +322,13 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
             }
         }
     ) {
-        // The slider of Material 3 Expressive: a bar as handle, with a space at both sides.
+        // The slider of Material 3 Expressive: a space around the position, and a bar as handle with the focus.
         val track = (if (focused) 12.dp else 6.dp).toPx()
         val y = size.height / 2
         val start = track / 2
         val end = size.width - track / 2
         val x = start + (end - start) * progress
-        val space = (if (focused) 8.dp else 4.dp).toPx() + track / 2
+        val space = (if (focused) 8.dp else 2.dp).toPx() + track / 2
         val color = if (focused) accent else Color.White
         if (x + space < end) {
             drawLine(Color.White.copy(alpha = 0.3f), Offset(x + space, y), Offset(end, y), track, StrokeCap.Round)
@@ -337,8 +337,6 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
         if (focused) {
             val half = size.height / 2 - 2.dp.toPx()
             drawLine(color, Offset(x, y - half), Offset(x, y + half), 5.dp.toPx(), StrokeCap.Round)
-        } else {
-            drawCircle(color, track / 2, Offset(x, y))
         }
     }
 }
