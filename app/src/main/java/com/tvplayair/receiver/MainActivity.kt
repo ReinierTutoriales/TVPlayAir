@@ -36,7 +36,6 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.tv.material3.MaterialTheme
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.diagnostics.lastReceiverExit
 import com.tvplayair.receiver.audio.AudioContinuityService
@@ -52,7 +51,7 @@ import com.tvplayair.receiver.session.SessionConnection
 import com.tvplayair.receiver.session.RaopNowPlaying
 import com.tvplayair.receiver.session.SessionEventListener
 import com.tvplayair.receiver.session.SessionService
-import com.tvplayair.receiver.ui.TvColors
+import com.tvplayair.receiver.ui.TvTheme
 import com.tvplayair.receiver.ui.TvOverlayMenu
 import com.tvplayair.receiver.ui.PLAYBACK_HOLD_MS
 import com.tvplayair.receiver.ui.PlaybackHold
@@ -187,7 +186,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
         val overlayComposeView = ComposeView(this).apply {
             setContent {
-                MaterialTheme(colorScheme = TvColors) {
+                TvTheme {
                     val audioGeneration = overlayState.audioGeneration
                     TvOverlayMenu(
                         state = overlayState,

@@ -53,5 +53,5 @@
     <string name="standby_no_network">Sin conexión</string>
     <string name="standby_help">En tu iPhone, iPad o Mac, toca AirPlay y elige este nombre.</string>
     <string name="standby_auto_open">Abrir al recibir</string>
-    <string name="standby_settings_detail">Inicio, permisos, audio y red</string>
+    <string name="standby_settings_detail">Permisos, audio y red</string>
 </resources>

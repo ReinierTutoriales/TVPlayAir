@@ -1,10 +1,5 @@
 package com.tvplayair.receiver.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -18,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,18 +26,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -53,13 +45,11 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.control.DacpCommand
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
-import com.tvplayair.receiver.video.PresentationState
 import com.tvplayair.receiver.video.timelineSeekStep
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -202,32 +192,16 @@ private fun VideoLoading(modifier: Modifier, delayMs: Long) {
         show = true
     }
     if (!show) return
-    val turn by rememberInfiniteTransition(label = "loading").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1_000, easing = LinearEasing)),
-        label = "loading"
-    )
     Column(
-        modifier = modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 28.dp, vertical = 20.dp),
+        modifier = modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
+            .padding(horizontal = 32.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Canvas(Modifier.size(40.dp)) {
-            val width = 4.dp.toPx()
-            rotate(turn) {
-                drawArc(
-                    color = Color.White,
-                    startAngle = 0f,
-                    sweepAngle = 270f,
-                    useCenter = false,
-                    topLeft = Offset(width / 2, width / 2),
-                    size = Size(size.width - width, size.height - width),
-                    style = Stroke(width, cap = StrokeCap.Round)
-                )
-            }
-        }
+        CircularWavyProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = Color.White.copy(alpha = 0.2f)
+        )
         Text(
             stringResource(R.string.video_loading),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -271,7 +245,7 @@ private fun TvVideoControls(
                             text = it,
                             color = PanelText,
                             style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -309,9 +283,10 @@ private fun PlaybackTimeline(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(videoTime(seek.positionSec), color = PanelText, style = MaterialTheme.typography.labelLarge)
+        val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES)
+        Text(videoTime(seek.positionSec), color = PanelText, style = style)
         PlaybackProgress(telemetry, seek, Modifier.weight(1f))
-        Text("-" + videoTime(telemetry.durationSec - seek.positionSec), color = SecondaryText, style = MaterialTheme.typography.labelLarge)
+        Text("-" + videoTime(telemetry.durationSec - seek.positionSec), color = SecondaryText, style = style)
     }
 }
 
@@ -320,7 +295,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
     val progress = (seek.positionSec / telemetry.durationSec).toFloat()
         .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val label = stringResource(R.string.video_timeline)
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val interaction = if (telemetry.canSeek) {
         Modifier.onPreviewKeyEvent { event ->
@@ -334,7 +309,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
         }.onFocusChanged { focused = it.isFocused }.focusable()
     } else Modifier
     Canvas(
-        modifier.height(24.dp).then(interaction).semantics {
+        modifier.height(32.dp).then(interaction).semantics {
             contentDescription = label
             progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
             if (telemetry.canSeek) {
@@ -347,14 +322,22 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
             }
         }
     ) {
-        val track = (if (focused) 8.dp else 4.dp).toPx()
+        // The slider of Material 3 Expressive: a space around the position, and a bar as handle with the focus.
+        val track = (if (focused) 12.dp else 6.dp).toPx()
         val y = size.height / 2
         val start = track / 2
         val end = size.width - track / 2
         val x = start + (end - start) * progress
-        drawLine(Color.White.copy(alpha = 0.3f), Offset(start, y), Offset(end, y), track, StrokeCap.Round)
-        drawLine(if (focused) accent else Color.White, Offset(start, y), Offset(x, y), track, StrokeCap.Round)
-        if (focused) drawCircle(Color.White, 10.dp.toPx(), Offset(x, y))
+        val space = (if (focused) 8.dp else 2.dp).toPx() + track / 2
+        val color = if (focused) accent else Color.White
+        if (x + space < end) {
+            drawLine(Color.White.copy(alpha = 0.3f), Offset(x + space, y), Offset(end, y), track, StrokeCap.Round)
+        }
+        if (x - space > start) drawLine(color, Offset(start, y), Offset(x - space, y), track, StrokeCap.Round)
+        if (focused) {
+            val half = size.height / 2 - 2.dp.toPx()
+            drawLine(color, Offset(x, y - half), Offset(x, y + half), 5.dp.toPx(), StrokeCap.Round)
+        }
     }
 }
 
@@ -375,10 +358,11 @@ private fun TvPlaybackControls(
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
                 onRemoteCommand(DacpCommand.PREVIOUS)
-            })
+            }, width = 60.dp, height = 72.dp, corner = 24.dp)
         }
         if (canToggle) {
-            val (label, icon) = when (if (telemetry != null) telemetry.playWhenReady else audioRunning) {
+            val running = if (telemetry != null) telemetry.playWhenReady else audioRunning
+            val (label, icon) = when (running) {
                 true -> R.string.video_pause to R.drawable.ic_tv_pause
                 false -> R.string.video_play to R.drawable.ic_tv_play
                 null -> R.string.audio_play_pause to R.drawable.ic_tv_play_pause
@@ -390,13 +374,16 @@ private fun TvPlaybackControls(
                     if (telemetry != null) onToggle() else onRemoteCommand?.invoke(DacpCommand.PLAY_PAUSE)
                 },
                 modifier = Modifier.focusRequester(initialFocus),
-                primary = true
+                width = 104.dp,
+                height = 72.dp,
+                // Round while paused, and closer to a rectangle while it plays.
+                corner = if (running == false) 36.dp else 24.dp
             )
         }
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {
                 onRemoteCommand(DacpCommand.NEXT)
-            })
+            }, width = 60.dp, height = 72.dp, corner = 24.dp)
         }
         if (onOpenMenu != null) {
             TvMediaControl(

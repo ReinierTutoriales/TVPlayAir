@@ -2,6 +2,7 @@ package com.tvplayair.receiver.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlin.math.min
@@ -20,8 +21,8 @@ internal fun ByteArray.artworkKey(): ArtworkKey {
     })
 }
 
-/** [backdrop] is a small blurred copy, dark enough for white text. */
-internal data class UniformArtwork(val image: ImageBitmap, val backdrop: ImageBitmap)
+/** [backdrop] is a small blurred copy, dark enough for white text. [accent] is light enough for dark icons. */
+internal data class UniformArtwork(val image: ImageBitmap, val backdrop: ImageBitmap, val accent: Color)
 
 internal fun calculateInSampleSize(width: Int, height: Int, targetPixels: Int): Int {
     if (width <= 0 || height <= 0 || targetPixels <= 0) return 1
@@ -54,7 +55,11 @@ internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformA
     }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
     val squareBitmap = normalizeSquareBitmap(decoded, targetPixels)
-    return UniformArtwork(squareBitmap.asImageBitmap(), backdrop(squareBitmap).asImageBitmap())
+    val pixels = smallPixels(squareBitmap)
+    val backdrop = Bitmap.createBitmap(
+        backdropPixels(pixels, BACKDROP_SIDE), BACKDROP_SIDE, BACKDROP_SIDE, Bitmap.Config.ARGB_8888
+    )
+    return UniformArtwork(squareBitmap.asImageBitmap(), backdrop.asImageBitmap(), Color(accentColor(pixels)))
 }
 
 private fun normalizeSquareBitmap(source: Bitmap, targetPixels: Int): Bitmap {
@@ -80,15 +85,51 @@ private fun normalizeSquareBitmap(source: Bitmap, targetPixels: Int): Bitmap {
 private const val BACKDROP_SIDE = 48
 private const val BACKDROP_BLUR_RADIUS = 7
 
-private fun backdrop(source: Bitmap): Bitmap {
+private fun smallPixels(source: Bitmap): IntArray {
     val small = Bitmap.createScaledBitmap(source, BACKDROP_SIDE, BACKDROP_SIDE, true)
     val pixels = IntArray(BACKDROP_SIDE * BACKDROP_SIDE)
     small.getPixels(pixels, 0, BACKDROP_SIDE, 0, 0, BACKDROP_SIDE, BACKDROP_SIDE)
     if (small !== source) small.recycle()
-    return Bitmap.createBitmap(
-        backdropPixels(pixels, BACKDROP_SIDE), BACKDROP_SIDE, BACKDROP_SIDE, Bitmap.Config.ARGB_8888
-    )
+    return pixels
 }
+
+private const val HUES = 24
+
+/** The strongest color of a cover as a light tone. A cover without color gives a light gray. */
+internal fun accentColor(pixels: IntArray): Int {
+    val weights = DoubleArray(HUES)
+    val channels = Array(HUES) { DoubleArray(3) }
+    for (pixel in pixels) {
+        val rgb = IntArray(3) { pixel ushr (16 - it * 8) and 0xFF }
+        val high = rgb.max()
+        val spread = high - rgb.min()
+        if (spread < 24 || pixel ushr 24 < 128) continue
+        val sector = when (high) {
+            rgb[0] -> ((rgb[1] - rgb[2]).toDouble() / spread + 6) % 6
+            rgb[1] -> (rgb[2] - rgb[0]).toDouble() / spread + 2
+            else -> (rgb[0] - rgb[1]).toDouble() / spread + 4
+        }
+        val hue = (sector / 6 * HUES).toInt() % HUES
+        val weight = spread.toDouble() * spread
+        weights[hue] += weight
+        for (index in rgb.indices) channels[hue][index] += rgb[index] * weight
+    }
+    val total = weights.sum()
+    if (total < pixels.size * MIN_ACCENT_WEIGHT) return 0xFFE3E3E3.toInt()
+    val best = weights.indices.maxBy { weights[it] }
+    val color = channels[best].map { it / weights[best] }
+    // Mix with white until dark icons are readable on it.
+    val low = color.min()
+    val high = color.max()
+    return color.fold(0xFF) { packed, value ->
+        val pure = (value - low) / (high - low)
+        packed shl 8 or (255 * (ACCENT_FLOOR + (1 - ACCENT_FLOOR) * pure)).toInt()
+    }
+}
+
+// A few strong points must not color a gray cover.
+private const val MIN_ACCENT_WEIGHT = 80.0
+private const val ACCENT_FLOOR = 0.62
 
 /** Blurs a square picture and darkens it as a whole, so its colors keep their relation. */
 internal fun backdropPixels(pixels: IntArray, side: Int): IntArray {

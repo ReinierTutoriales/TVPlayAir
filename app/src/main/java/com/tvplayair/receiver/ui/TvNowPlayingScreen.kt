@@ -3,8 +3,10 @@ package com.tvplayair.receiver.ui
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +21,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -30,11 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -60,6 +62,8 @@ private val SecondaryText = Color.White.copy(alpha = 0.78f)
 private val NoCoverBackdrop = Brush.verticalGradient(listOf(Color(0xFF20242F), Color(0xFF0A0B0F)))
 private val NoCover = Brush.linearGradient(listOf(Color(0xFF343A4A), Color(0xFF1D212B)))
 private const val COVER_FADE_MS = 450
+// Longer titles need more than two lines in the largest size.
+private const val LONG_TITLE = 40
 
 /** The blurred cover fills the screen. The sharp one is on the left and everything else on the right. */
 @Composable
@@ -74,6 +78,9 @@ internal fun TvNowPlayingScreen(
     BoxWithConstraints(Modifier.fillMaxSize().background(NoCoverBackdrop)) {
         val coverSize = minOf(maxWidth * 0.36f, maxHeight * 0.62f)
         val cover = rememberUniformArtwork(artwork, coverSize)
+        val accent by animateColorAsState(
+            cover?.accent ?: MaterialTheme.colorScheme.primary, tween(COVER_FADE_MS), label = "accent"
+        )
         Crossfade(cover?.backdrop, animationSpec = tween(COVER_FADE_MS), label = "backdrop") { backdrop ->
             if (backdrop != null) {
                 Image(
@@ -91,41 +98,44 @@ internal fun TvNowPlayingScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AlbumCover(cover, coverSize)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title ?: stringResource(R.string.audio_airplay),
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                artist?.let {
+            CompositionLocalProvider(LocalAccent provides accent) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = it,
-                        modifier = Modifier.padding(top = 8.dp),
-                        color = Color.White.copy(alpha = 0.88f),
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        text = title ?: stringResource(R.string.audio_airplay),
+                        style = if ((title?.length ?: 0) > LONG_TITLE) MaterialTheme.typography.headlineMedium
+                        else MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
+                    artist?.let {
+                        Text(
+                            text = it,
+                            modifier = Modifier.padding(top = 8.dp),
+                            color = Color.White.copy(alpha = 0.88f),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    album?.takeIf { it != title && it != artist }?.let {
+                        Text(
+                            text = it,
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = SecondaryText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (progress != null) AudioProgress(progress, Modifier.padding(top = 24.dp))
+                    // Keep the space so the text does not move when the settings open.
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 80.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) { controls() }
                 }
-                album?.takeIf { it != title && it != artist }?.let {
-                    Text(
-                        text = it,
-                        modifier = Modifier.padding(top = 4.dp),
-                        color = SecondaryText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (progress != null) AudioProgress(progress, Modifier.padding(top = 24.dp))
-                // Keep the space so the text does not move when the settings open.
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 80.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) { controls() }
             }
         }
     }
@@ -144,15 +154,18 @@ private fun AudioProgress(progress: RaopProgress, modifier: Modifier) {
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(5.dp)) {
-            val y = size.height / 2
-            val end = size.width - y
-            val x = y + (end - y) * positionMs / progress.durationMs
-            drawLine(Color.White.copy(alpha = 0.25f), Offset(y, y), Offset(end, y), size.height, StrokeCap.Round)
-            drawLine(Color.White, Offset(y, y), Offset(x, y), size.height, StrokeCap.Round)
-        }
+        // The line has waves while the music plays and becomes straight when it stops. The waves stay still:
+        // moving them redraws the screen all the time, which took ten times more processor.
+        LinearWavyProgressIndicator(
+            progress = { (positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+            color = LocalAccent.current,
+            trackColor = Color.White.copy(alpha = 0.25f),
+            amplitude = { if (progress.running) 1f else 0f },
+            waveSpeed = 0.dp
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val style = MaterialTheme.typography.labelLarge
+            val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES)
             Text(playbackTime(positionMs / 1_000L), color = SecondaryText, style = style)
             Text("-" + playbackTime((progress.durationMs - positionMs) / 1_000L), color = SecondaryText, style = style)
         }
@@ -180,7 +193,7 @@ internal fun rememberUniformArtwork(artwork: ByteArray?, coverSize: Dp): Uniform
 
 @Composable
 internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
-    val shape = RoundedCornerShape(size * 0.04f)
+    val shape = RoundedCornerShape(size * 0.08f)
     val coverPixels = with(LocalDensity.current) { size.toPx() }
     Crossfade(
         targetState = cover,
@@ -213,6 +226,9 @@ internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
 
 private const val MAX_COVER_UPSCALE = 2.5f
 
+/** All figures have the same width, so that a running time does not move. */
+internal const val TABULAR_FIGURES = "tnum"
+
 @Composable
 internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
@@ -228,19 +244,26 @@ internal fun TvMediaControl(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    primary: Boolean = false
+    width: Dp = 56.dp,
+    height: Dp = 56.dp,
+    corner: Dp = height / 2
 ) {
+    // The form changes with the state, with the quick spring of Material 3 Expressive.
+    val rounding by animateDpAsState(corner, spring(dampingRatio = 0.6f, stiffness = 800f), label = "corner")
+    val shape = RoundedCornerShape(rounding.coerceAtLeast(0.dp))
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(if (primary) 72.dp else 56.dp)
-            .semantics { contentDescription = label },
+        modifier = modifier.size(width, height).semantics { contentDescription = label },
+        shape = IconButtonDefaults.shape(shape),
         colors = IconButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.16f),
             contentColor = Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black
+            focusedContainerColor = LocalAccent.current,
+            focusedContentColor = OnAccent,
+            pressedContainerColor = LocalAccent.current,
+            pressedContentColor = OnAccent
         )
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (primary) 40.dp else 30.dp))
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(height * 0.54f))
     }
 }
