@@ -55,6 +55,7 @@ internal fun TvSettingsPanel(
     onToggleHevc: () -> Unit,
     onToggleAutoOpenVisual: () -> Unit,
     onManageNotifications: () -> Unit,
+    onRequestBackgroundAccess: () -> Unit,
     onToggleAutoStartReceiver: () -> Unit,
     onAdjustAudioOffset: (Int) -> Unit
 ) {
@@ -93,6 +94,15 @@ internal fun TvSettingsPanel(
                 title = stringResource(R.string.settings_auto_start),
                 checked = state.autoStartReceiver,
                 onClick = onToggleAutoStartReceiver
+            )
+            SettingsItem(
+                icon = R.drawable.ic_tv_airplay,
+                title = stringResource(R.string.settings_background),
+                detail = stringResource(
+                    if (state.backgroundAccessGranted) R.string.settings_background_granted
+                    else R.string.receiver_access_required
+                ),
+                onClick = onRequestBackgroundAccess
             )
             if (state.overlayAccessGranted) {
                 SettingsItem(

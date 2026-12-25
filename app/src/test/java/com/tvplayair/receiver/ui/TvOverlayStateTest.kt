@@ -180,6 +180,9 @@ class TvOverlayStateTest {
         assertTrue(second.canSendAudioControl(2))
         assertFalse(second.withAudioStreamStopped().canSendAudioControl(2))
         assertFalse(second.copy(audioControlsAvailable = false).canSendAudioControl(2))
+        // The buttons still belong to the stream while the TV looks for the remote control.
+        assertTrue(second.copy(audioControlsAvailable = false).ownsAudioControl(2))
+        assertFalse(second.ownsAudioControl(1))
     }
 
     @Test

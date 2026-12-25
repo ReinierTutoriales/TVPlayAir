@@ -1,11 +1,12 @@
 package com.tvplayair.receiver.session
 
+import java.net.InetAddress
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
 data class RaopTrack(val title: String?, val artist: String?, val album: String?)
 
-data class RaopRemote(val dacpId: String, val activeRemote: String)
+data class RaopRemote(val dacpId: String, val activeRemote: String, val address: InetAddress? = null)
 
 data class RaopNowPlaying(
     val track: RaopTrack? = null,

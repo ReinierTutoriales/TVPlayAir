@@ -18,7 +18,9 @@ class MirrorControlEndTest {
                 ) = Unit
                 override fun onDirectVideoUrl(url: String, startPosition: Double, playbackId: Long) = Unit
                 override fun onDirectVideoCommand(command: String, value: Double, playbackId: Long) = Unit
-                override fun onClientConnected(clientName: String, dacpId: String, activeRemote: String) = Unit
+                override fun onClientConnected(
+                    clientName: String, dacpId: String, activeRemote: String, address: java.net.InetAddress?
+                ) = Unit
                 override fun onMirrorStreamEnded(generationId: Int) = Unit
             },
             configProvider = { AirPlayServerConfig() },

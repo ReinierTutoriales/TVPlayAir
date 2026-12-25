@@ -7,10 +7,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import java.net.HttpURLConnection
+import java.io.EOFException
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.URL
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -38,11 +40,6 @@ enum class DacpCommand(val wirePath: String) {
     }
 }
 
-data class DacpHttpRequest(
-    val url: String,
-    val activeRemoteHeader: String
-)
-
 object DacpRequestBuilder {
     const val DACP_SERVICE_TYPE = "_dacp._tcp."
 
@@ -59,28 +56,20 @@ object DacpRequestBuilder {
         queuedGeneration: Long, activeGeneration: Long, sessionActive: Boolean
     ): Boolean = queuedGeneration == activeGeneration && sessionActive
 
-    fun buildRequest(
-        host: String,
-        port: Int,
-        activeRemote: String,
-        command: DacpCommand
-    ): DacpHttpRequest? {
-        val cleanHost = host.trim()
+    fun buildRequest(host: String, port: Int, activeRemote: String, command: DacpCommand): String? {
+        val cleanHost = host.trim().substringBefore('%')
         val cleanToken = activeRemote.trim()
         if (cleanHost.isEmpty() || port !in 1..65535 || cleanToken.isEmpty()) return null
-        val formattedHost = if (cleanHost.contains(':') && !cleanHost.startsWith("[")) {
-            "[$cleanHost]"
-        } else {
-            cleanHost
-        }
-        return DacpHttpRequest(
-            url = "http://$formattedHost:$port/ctrl-int/1/${command.wirePath}",
-            activeRemoteHeader = cleanToken
-        )
+        val formattedHost = if (cleanHost.contains(':') && !cleanHost.startsWith("[")) "[$cleanHost]" else cleanHost
+        return "GET /ctrl-int/1/${command.wirePath} HTTP/1.1\r\n" +
+            "Host: $formattedHost:$port\r\n" +
+            "Active-Remote: $cleanToken\r\n" +
+            "Viewer-Only-Client: 1\r\n" +
+            "Connection: close\r\n\r\n"
     }
 }
 
-/** IPv6 link-local addresses need a scope that does not survive in an HTTP URL. */
+/** An IPv6 link-local address from NSD can lack the scope that a connection needs. */
 internal fun preferredDacpAddress(addresses: List<InetAddress>): InetAddress? =
     addresses.firstOrNull { it is Inet4Address }
         ?: addresses.firstOrNull { !it.isLinkLocalAddress }
@@ -88,8 +77,8 @@ internal fun preferredDacpAddress(addresses: List<InetAddress>): InetAddress? =
 
 /**
  * Mandatory bidirectional DACP remote controller.
- * Resolves the Apple device's _dacp._tcp service (iTunes_Ctrl_<DACP-ID>) and sends
- * HTTP GET /ctrl-int/1/<command> with the Active-Remote header.
+ * Finds the Apple device's _dacp._tcp service (iTunes_Ctrl_<DACP-ID>) with NSD and by asking
+ * the device itself, and sends HTTP GET /ctrl-int/1/<command> with the Active-Remote header.
  */
 class DacpController(
     context: Context,
@@ -101,6 +90,8 @@ class DacpController(
         private const val READ_TIMEOUT_MS = 2_000
         private const val MAX_RESOLVE_ATTEMPTS = 4
         private const val RESOLVE_RETRY_DELAY_MS = 750L
+        // A sender can publish its remote service some time after the music starts.
+        private val lookupDelaysMs = longArrayOf(0, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
     }
 
     private val retryHandler = Handler(Looper.getMainLooper())
@@ -116,16 +107,18 @@ class DacpController(
     @Volatile
     private var activeRemoteToken: String? = null
     @Volatile
-    private var resolvedHost: String? = null
+    private var resolvedAddress: InetAddress? = null
     @Volatile
     private var resolvedPort: Int = -1
 
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     @Volatile
     private var targetGeneration = 0L
+    private var senderAddress: InetAddress? = null
+    private var pendingLookup: Runnable? = null
 
     @Synchronized
-    fun onClientConnected(dacpId: String, activeRemote: String) {
+    fun onClientConnected(dacpId: String, activeRemote: String, address: InetAddress? = null) {
         val expectedName = DacpRequestBuilder.expectedServiceName(dacpId)
         if (!DacpRequestBuilder.hasValidClientCredentials(dacpId, activeRemote)) {
             // A replacement client without DACP credentials must invalidate the previous
@@ -133,57 +126,117 @@ class DacpController(
             onClientDisconnected()
             return
         }
-        if (expectedName == targetServiceName && activeRemote == activeRemoteToken) return
+        if (expectedName == targetServiceName && activeRemote == activeRemoteToken &&
+            (address == null || address == senderAddress || canSendCommands())
+        ) return
 
         targetGeneration++
         stopDiscovery()
         targetServiceName = expectedName
         activeRemoteToken = activeRemote
+        senderAddress = address
         setResolvedEndpoint(null, -1)
         startDiscovery()
+        startLookup()
     }
 
     @Synchronized
     fun onClientDisconnected() {
         targetGeneration++
         stopDiscovery()
+        stopLookup()
         targetServiceName = null
         activeRemoteToken = null
+        senderAddress = null
         setResolvedEndpoint(null, -1)
     }
 
     @Synchronized
     fun sendCommand(commandName: String, stillCurrent: () -> Boolean): Boolean {
         val command = DacpCommand.fromWireName(commandName) ?: return false
-        val host = resolvedHost ?: return false
+        val address = resolvedAddress ?: run {
+            // The person wants the remote control now, so look for it again.
+            startLookup()
+            return false
+        }
         val port = resolvedPort
         val token = activeRemoteToken ?: return false
-        val request = DacpRequestBuilder.buildRequest(host, port, token, command) ?: return false
+        val request = DacpRequestBuilder.buildRequest(address.hostAddress.orEmpty(), port, token, command)
+            ?: return false
         val generation = targetGeneration
 
         try {
             executor.execute {
-            if (!DacpRequestBuilder.isCurrentCommand(generation, targetGeneration, stillCurrent())) return@execute
-            var connection: HttpURLConnection? = null
-            runCatching {
-                connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    setRequestProperty("Active-Remote", request.activeRemoteHeader)
-                    setRequestProperty("Viewer-Only-Client", "1")
+                if (!DacpRequestBuilder.isCurrentCommand(generation, targetGeneration, stillCurrent())) return@execute
+                try {
+                    Log.i(TAG, "DACP ${command.wirePath} -> ${send(address, port, request)}")
+                } catch (error: IOException) {
+                    Log.w(TAG, "DACP command ${command.wirePath} failed", error)
+                    onEndpointFailed(generation)
                 }
-                val code = connection!!.responseCode
-                Log.i(TAG, "DACP ${command.wirePath} -> HTTP $code")
-            }.onFailure {
-                Log.w(TAG, "DACP command ${command.wirePath} failed", it)
-            }
-            connection?.disconnect()
             }
         } catch (_: RejectedExecutionException) {
             return false
         }
         return true
+    }
+
+    /** A socket keeps the scope of an IPv6 link-local address. An HTTP URL cannot carry it. */
+    private fun send(address: InetAddress, port: Int, request: String): String =
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
+            socket.soTimeout = READ_TIMEOUT_MS
+            socket.getOutputStream().apply {
+                write(request.toByteArray(Charsets.ISO_8859_1))
+                flush()
+            }
+            socket.getInputStream().bufferedReader(Charsets.ISO_8859_1).readLine() ?: throw EOFException()
+        }
+
+    /** The sender can reopen its remote service on another port. */
+    @Synchronized
+    private fun onEndpointFailed(generation: Long) {
+        if (generation != targetGeneration) return
+        setResolvedEndpoint(null, -1)
+        startLookup()
+    }
+
+    private fun startLookup() {
+        stopLookup()
+        scheduleLookup(targetGeneration, 0)
+    }
+
+    private fun stopLookup() {
+        pendingLookup?.let(retryHandler::removeCallbacks)
+        pendingLookup = null
+    }
+
+    private fun scheduleLookup(generation: Long, attempt: Int) {
+        val address = senderAddress ?: return
+        val name = targetServiceName ?: return
+        val delayMs = lookupDelaysMs.getOrNull(attempt) ?: run {
+            Log.w(TAG, "The sender does not offer remote control")
+            return
+        }
+        val lookup = Runnable {
+            runCatching {
+                executor.execute {
+                    if (generation != targetGeneration || canSendCommands()) return@execute
+                    val port = DacpEndpointQuery.findPort(address, name)
+                    synchronized(this) {
+                        if (generation != targetGeneration || canSendCommands()) return@execute
+                        if (port != null) {
+                            setResolvedEndpoint(address, port)
+                            Log.i(TAG, "The sender answered with its DACP endpoint $address:$port")
+                        } else {
+                            scheduleLookup(generation, attempt + 1)
+                        }
+                    }
+                }
+            }
+        }
+        pendingLookup = lookup
+        retryHandler.postDelayed(lookup, delayMs)
     }
 
     fun release() {
@@ -208,15 +261,14 @@ class DacpController(
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 val expected = targetServiceName ?: return
-                if (generation != targetGeneration || !serviceInfo.serviceName.equals(expected, ignoreCase = true)) return
+                if (generation != targetGeneration || !isSameDacpService(serviceInfo.serviceName, expected)) return
                 resolveService(manager, serviceInfo, generation)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 synchronized(this@DacpController) {
-                    if (generation == targetGeneration && serviceInfo.serviceName.equals(targetServiceName, true)) {
-                        setResolvedEndpoint(null, -1)
-                    }
+                    val expected = targetServiceName ?: return
+                    if (isSameDacpService(serviceInfo.serviceName, expected)) onEndpointFailed(generation)
                 }
             }
         }
@@ -256,7 +308,7 @@ class DacpController(
                     val addr = preferredDacpAddress(addresses) ?: return
                     synchronized(this@DacpController) {
                         if (generation != targetGeneration) return
-                        setResolvedEndpoint(addr.hostAddress, info.port)
+                        setResolvedEndpoint(addr, info.port)
                     }
                     Log.i(
                         TAG,
@@ -264,7 +316,7 @@ class DacpController(
                             Locale.US,
                             "Resolved DACP endpoint %s -> %s:%d",
                             info.serviceName,
-                            resolvedHost,
+                            resolvedAddress,
                             resolvedPort
                         )
                     )
@@ -274,11 +326,11 @@ class DacpController(
     }
 
     @Synchronized
-    fun canSendCommands(): Boolean = resolvedHost != null && resolvedPort in 1..65535
+    fun canSendCommands(): Boolean = resolvedAddress != null && resolvedPort in 1..65535
 
-    private fun setResolvedEndpoint(host: String?, port: Int) {
+    private fun setResolvedEndpoint(address: InetAddress?, port: Int) {
         val available = canSendCommands()
-        resolvedHost = host
+        resolvedAddress = address
         resolvedPort = port
         if (available != canSendCommands()) onAvailabilityChanged()
     }

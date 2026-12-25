@@ -305,7 +305,7 @@ class AirPlayDirectHttpServer(
             val activeRemote = headers["active-remote"].orEmpty()
             val userAgent = headers["user-agent"].orEmpty().ifBlank { "Apple Device" }
             if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
-                listener.onClientConnected(userAgent, dacpId, activeRemote)
+                listener.onClientConnected(userAgent, dacpId, activeRemote, sock.inetAddress)
             }
 
             val contentType = headers["content-type"].orEmpty()

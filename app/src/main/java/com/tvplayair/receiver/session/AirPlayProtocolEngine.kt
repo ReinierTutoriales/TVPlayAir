@@ -2,6 +2,7 @@ package com.tvplayair.receiver.session
 
 import com.tvplayair.receiver.network.SCREEN_MIRRORING_ENABLED
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
+import java.net.InetAddress
 import java.util.Locale
 
 data class AirPlayServerConfig(
@@ -21,7 +22,7 @@ interface AirPlayProtocolListener {
     )
     fun onDirectVideoUrl(url: String, startPosition: Double, playbackId: Long)
     fun onDirectVideoCommand(command: String, value: Double, playbackId: Long)
-    fun onClientConnected(clientName: String, dacpId: String, activeRemote: String)
+    fun onClientConnected(clientName: String, dacpId: String, activeRemote: String, address: InetAddress?)
     fun onMirrorStreamEnded(generationId: Int)
     fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int = 0) = Unit
     fun onAudioStreamStarted(generationId: Int) = Unit

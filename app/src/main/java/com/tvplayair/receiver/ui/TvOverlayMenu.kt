@@ -82,6 +82,7 @@ fun TvOverlayMenu(
     onToggleHevc: () -> Unit,
     onToggleAutoOpenVisual: () -> Unit,
     onManageNotifications: () -> Unit,
+    onRequestBackgroundAccess: () -> Unit,
     onToggleAutoStartReceiver: () -> Unit,
     onAdjustAudioOffset: (Int) -> Unit,
     onAudioCommand: (DacpCommand) -> Unit,
@@ -92,9 +93,6 @@ fun TvOverlayMenu(
     // Behind the settings the current screen stays visible without any focusable control.
     val interactive = !state.visible
     val direct = state.directAudio.takeIf { state.presentationState == PresentationState.DIRECT_ACTIVE }
-    val remoteCommand = onAudioCommand.takeIf {
-        state.audioGeneration?.let(state::canSendAudioControl) == true
-    }
     Box(Modifier.fillMaxSize()) {
         when {
             direct != null || state.showingAudio -> {
@@ -112,7 +110,7 @@ fun TvOverlayMenu(
                             telemetry = direct,
                             onToggle = onVideoToggle,
                             // Direct playback must never expose DACP controls from a previous audio session.
-                            onAudioCommand = if (direct == null) remoteCommand else null,
+                            onAudioCommand = onAudioCommand.takeIf { direct == null },
                             seek = seek,
                             onOpenMenu = onOpenMenu
                         )
@@ -130,7 +128,7 @@ fun TvOverlayMenu(
                     TvPlaybackControls(
                         telemetry = null,
                         onToggle = onVideoToggle,
-                        onAudioCommand = remoteCommand,
+                        onAudioCommand = onAudioCommand.takeIf { state.audioProjectionActive },
                         onOpenMenu = onOpenMenu
                     )
                 }
@@ -149,6 +147,7 @@ fun TvOverlayMenu(
                 onToggleHevc = onToggleHevc,
                 onToggleAutoOpenVisual = onToggleAutoOpenVisual,
                 onManageNotifications = onManageNotifications,
+                onRequestBackgroundAccess = onRequestBackgroundAccess,
                 onToggleAutoStartReceiver = onToggleAutoStartReceiver,
                 onAdjustAudioOffset = onAdjustAudioOffset
             )
@@ -369,7 +368,6 @@ private fun TvPlaybackControls(
     LaunchedEffect(canToggle) { initialFocus.requestFocus() }
     val canSkip = telemetry?.canSeek == true && telemetry.hasDuration && seek != null
     TvMediaControlGroup(modifier) {
-        // Only expose remote transport commands when the active session supports DACP.
         if (onAudioCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
                 onAudioCommand(DacpCommand.PREVIOUS)
