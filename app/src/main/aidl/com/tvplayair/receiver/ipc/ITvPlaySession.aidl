@@ -13,6 +13,7 @@ interface ITvPlaySession {
                                  double livePositionSec, float rate, boolean isPlaying, boolean isBuffering, boolean isReady);
     oneway void setDirectPlaybackIntent(ITvPlayCallback source, long playbackId, String command);
     oneway void finishDirectPlayback(ITvPlayCallback source, long playbackId, boolean endedNaturally);
+    oneway void stopMirroring(ITvPlayCallback source);
     oneway void sendDacpCommand(ITvPlayCallback source, int audioGeneration, String command);
     oneway void configureAdvertising(int maxWidth, int maxHeight, boolean hevcEnabled, String serviceName);
 }

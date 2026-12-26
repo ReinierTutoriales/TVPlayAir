@@ -10,13 +10,16 @@ import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
 
 /** What stays on screen for a moment after a playback ends, because the next one often follows. */
-enum class PlaybackHold { VIDEO, AUDIO }
+enum class PlaybackHold { VIDEO, AUDIO, MIRROR }
 
 internal const val PLAYBACK_HOLD_MS = 8_000L
 
+/** iOS closes mirroring just before it opens a direct video. */
+internal const val MIRROR_HOLD_MS = 1_500L
+
 data class TvOverlayState(
     val visible: Boolean = false,
-    val resolutionPreset: ResolutionPreset = ResolutionPreset.UHD_4K,
+    val resolutionPreset: ResolutionPreset = ResolutionPreset.FHD_1080P,
     val hevcEnabled: Boolean = true,
     val autoOpenVisual: Boolean = false,
     val overlayAccessGranted: Boolean = false,
@@ -70,7 +73,11 @@ data class TvOverlayState(
         get() = audioGeneration != null
 
     val showingAudio: Boolean
-        get() = showStandby && (audioProjectionActive || nowPlaying != null || hold == PlaybackHold.AUDIO)
+        get() = showStandby && hold != PlaybackHold.MIRROR && (audioProjectionActive || nowPlaying != null || hold == PlaybackHold.AUDIO)
+
+    /** The last picture of a video or of a phone stays on screen. */
+    val holdsPicture: Boolean
+        get() = hold == PlaybackHold.VIDEO || hold == PlaybackHold.MIRROR
 
     val showHome: Boolean
         get() = showStandby && !showingAudio && hold == null
@@ -126,9 +133,13 @@ data class TvOverlayState(
                 state == PresentationState.MIRROR_RECOVERING ||
                 state == PresentationState.MIRROR_ACTIVE ||
                 state == PresentationState.DIRECT_ACTIVE && showStandby)
+        val enteringMirror = enteringVideo && state != PresentationState.SWITCHING_TO_DIRECT &&
+            state != PresentationState.DIRECT_ACTIVE
         return copy(
             visible = visible && !enteringVideo,
             presentationState = state,
+            // The new picture of the phone replaces what the last playback left on screen.
+            hold = hold.takeUnless { enteringMirror },
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
             directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE || hold == PlaybackHold.VIDEO },
             directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,
@@ -156,6 +167,9 @@ data class TvOverlayState(
     )
 
     fun withVideoHeld(): TvOverlayState = copy(hold = PlaybackHold.VIDEO, videoControls = null)
+
+    /** The sound of the phone can outlive its picture for a moment. It is not a song to show. */
+    fun withMirrorHeld(): TvOverlayState = copy(hold = PlaybackHold.MIRROR)
 
     /** Keeps the last song on screen without its stream. */
     fun withAudioHeld(nowMs: Long): TvOverlayState = copy(

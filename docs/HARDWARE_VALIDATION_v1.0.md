@@ -11,20 +11,20 @@ CI validates native SPSC ring integrity, audio PCM pipeline behavior, JVM unit t
 
 ## Mandatory Hardware Gates
 
-Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3, and the mirroring part of gates 7 and 9, apply only if it is enabled again.
+Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 3 and the mirroring part of gates 7 and 9 apply.
 
 | Check | Expected Behavior | Status | Measured Notes |
 |---|---|---|---|
 | **1. Direct Web Video (4K HDR)** | `POST /play` launches Media3 ExoPlayer on native `SurfaceView`; TV switches to HDR10/HLG/Dolby Vision without OpenGL conversion | `PENDING` | |
 | **2. Single-VPU Handoff** | `MirrorDecoder` (`stop()` + `release()`) completes before `ExoPlayer.prepare()`; no decoder exhaustion crash | `PENDING` | |
-| **3. Return to Mirror (SPS/PPS + IDR)** | Stopping ExoPlayer recreates `MirrorDecoder`, reinjects cached SPS/PPS/VPS, drops non-IDR frames, zero green screen | `PENDING` | |
+| **3. Return to Mirror (SPS/PPS + IDR)** | Stopping ExoPlayer recreates `MirrorDecoder`, starts again from the last key frame with its SPS/PPS/VPS, zero green screen | `PENDING` | |
 | **4. Oboe Audio & Recovery** | Logs granted `AudioApi` / `SharingMode` (`Exclusive` or `Shared` fallback), `framesPerBurst * 2`, zero audible clicks, recovers HDMI/BT route disconnect via `onErrorAfterClose()` | `PENDING` | |
 | **5. Audio Offset & AudioFocus** | Live `-200..+200 ms` adjustment from Compose TV menu; clean focus yield to ExoPlayer and restore on return | `PENDING` | |
 | **6. DACP Remote Control** | TV remote Play/Pause/Next/Prev/Seek control iOS playback; `GET /playback-info` reflects live ExoPlayer telemetry | `PENDING` | |
 | **7. D-pad controls** | The TV remote opens and dismisses TVPlayAir controls during mirroring and moves focus reliably in settings | `PENDING` | |
 | **8. `:session` Crash Recovery** | `adb shell am crash com.tvplayair.receiver:session` triggers `DeathRecipient`, stops engines before `munmap()`, reconnects with exponential backoff (`250–2000 ms`) | `PENDING` | |
 | **9. 30-Minute Soak Test** | Continuous playback/mirroring for 30 min with bounded memory, no thermal/VPU hang, zero uncaught crashes | `PENDING` | |
-| **10. Receiver without mirroring** | iOS lists TVPlayAir for video (Safari, YouTube) and for music, and does not offer it in Screen Mirroring | `PENDING` | |
+| **10. Receiver in every list** | iOS lists TVPlayAir for video (Safari, YouTube), for music and in Screen Mirroring | `PENDING` | |
 | **11. Sender volume** | iPhone volume buttons change RAOP music level smoothly; the lowest step is silent | `PENDING` | |
 | **12. Long idle sender** | Locking the iPhone for over 30 s during music or direct video keeps playback and controls alive | `PENDING` | |
 | **13. Resume position** | Sending a video already in progress starts at the iPhone position | `PENDING` | |
@@ -46,3 +46,6 @@ Screen mirroring is disabled (`SCREEN_MIRRORING_ENABLED = false`). Gates 2 and 3
 | **29. Audio on weak Wi-Fi** | Music with the phone far from the router: isolated losses cannot be heard; the log shows `concealed=` rising | `PENDING` | |
 | **30. Visible receiver** | After opening the app, the log shows `Confirmed _airplay._tcp.` and `Confirmed _raop._tcp.`, and the iPhone lists the TV once | `PENDING` | |
 | **31. Short Internet outage** | Disconnect the router from the Internet for 40 s during a video: it stops, then continues from the same point by itself | `PENDING` | |
+| **32. Sharp screen** | Mirror a detailed photo and turn the phone 10 times: the picture never freezes, breaks up or disconnects | `PENDING` | |
+| **33. Mirroring and AirPlay in turn** | Mirror, open a full-screen video, close it, play music and mirror again, 10 times: each one replaces the other, with its own sound and without reconnecting by hand | `PENDING` | |
+| **34. Mirroring on weak Wi-Fi** | Walk away from the router until the picture stops, then return: it recovers by itself without broken blocks | `PENDING` | |

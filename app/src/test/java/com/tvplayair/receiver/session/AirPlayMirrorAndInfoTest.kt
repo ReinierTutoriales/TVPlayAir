@@ -106,13 +106,13 @@ class AirPlayMirrorAndInfoTest {
     }
 
     @Test
-    fun infoResponsesOmitScreenMirroringByDefault() {
+    fun infoResponsesOmitScreenMirroringWhenItIsOff() {
         val info = BinaryPlistParser.parse(
-            AirPlayInfoPlist.formatInfoBinary("AA:BB:CC:DD:EE:FF", 1920, 1080, true, 60)
+            AirPlayInfoPlist.formatInfoBinary("AA:BB:CC:DD:EE:FF", 1920, 1080, true, 60, mirroringEnabled = false)
         ) as Map<*, *>
         assertEquals((0x1CL shl 32) or 0x5A7FFE73L, info["features"])
 
-        val serverInfo = AirPlayInfoPlist.formatServerInfoXml("AA:BB:CC:DD:EE:FF")
+        val serverInfo = AirPlayInfoPlist.formatServerInfoXml("AA:BB:CC:DD:EE:FF", mirroringEnabled = false)
         assertTrue(serverInfo.contains("<integer>${0x5A7FEE73L}</integer>"))
     }
 

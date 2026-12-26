@@ -13,11 +13,8 @@ import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.session.ReceiverAvailability
 import java.util.UUID
 
-/**
- * Screen mirroring is switched off: TVPlayAir receives direct video and audio only.
- * The mirroring code stays in place. Set this to true to advertise and accept it again.
- */
-internal const val SCREEN_MIRRORING_ENABLED = false
+/** Set this to false to receive direct video and audio only. */
+internal const val SCREEN_MIRRORING_ENABLED = true
 
 data class AirPlayAdvertiseConfig(
     val serviceName: String = "TVPlayAir",

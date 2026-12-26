@@ -11,7 +11,8 @@
 
 namespace tvplayair {
 
-constexpr size_t kMaxVideoPacketBytes = 480 * 1024;
+// The first picture of a sharp screen can pass 1 MB.
+constexpr size_t kMaxVideoPacketBytes = 4 * 1024 * 1024 - 4096;
 constexpr size_t kMaxVideoPayloadBytes = kMaxVideoPacketBytes - sizeof(VideoFramePacketHeader);
 
 SharedRingBuffer& producerVideoRing();
@@ -30,6 +31,7 @@ public:
         uint32_t generationId,
         uint32_t extraFlags = 0u) {
         if (!data || size == 0) return RingResult::Invalid;
+        if (videoRing.isFull()) return RingResult::Full;
 
         uint32_t detectedFlags = 0u;
         size_t annexBSize = 0;

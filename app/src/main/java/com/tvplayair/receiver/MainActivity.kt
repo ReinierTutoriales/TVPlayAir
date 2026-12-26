@@ -53,8 +53,8 @@ import com.tvplayair.receiver.session.SessionEventListener
 import com.tvplayair.receiver.session.SessionService
 import com.tvplayair.receiver.ui.TvTheme
 import com.tvplayair.receiver.ui.TvOverlayMenu
+import com.tvplayair.receiver.ui.MIRROR_HOLD_MS
 import com.tvplayair.receiver.ui.PLAYBACK_HOLD_MS
-import com.tvplayair.receiver.ui.PlaybackHold
 import com.tvplayair.receiver.ui.TvOverlayState
 import com.tvplayair.receiver.video.DIRECT_STARTUP_TIMEOUT_MS
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 overlayState.hold != null -> releasePlaybackHold()
                 presentationCoordinator.state == PresentationState.MIRROR_ACTIVE ||
                     presentationCoordinator.state == PresentationState.MIRROR_WAITING_KEYFRAME -> {
+                    // The phone must also know that its screen is no longer on the TV.
+                    sessionConnection.stopMirroring()
                     finishMirrorPresentation()
                 }
             }
@@ -394,11 +396,11 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             }
 
             override fun onMirrorStreamEnded(generationId: Int) {
-                if (mirrorGeneration == generationId) finishMirrorPresentation()
+                if (mirrorGeneration == generationId) finishMirrorPresentation(hold = true)
             }
 
             override fun onAudioStreamStarted(generationId: Int) {
-                val replacesHeldVideo = overlayState.hold == PlaybackHold.VIDEO
+                val replacesHeldVideo = overlayState.holdsPicture
                 mainHandler.removeCallbacks(endPlaybackHold)
                 overlayState = overlayState.withAudioStreamStarted(generationId)
                 if (replacesHeldVideo) hideAllSurfaces()
@@ -474,6 +476,13 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         screenStarted = true
         sessionConnection.setProjectionVisible(true)
         if (directPlaybackId != 0L) publishDirectPlayback()
+        // Leaving the screen hid the mirror surface. The phone kept sending its picture.
+        if (mirrorRequested && sharedMemoryReady && !awaitingDirectSnapshot &&
+            presentationCoordinator.state == PresentationState.IDLE
+        ) {
+            presentationCoordinator.startMirror()
+        }
+        syncPresentationState()
     }
 
     private fun reopenSessionConnection() {
@@ -976,13 +985,17 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         )
     }
 
-    private fun finishMirrorPresentation() {
+    /** With [hold], the last picture stays for a moment, in case a direct video follows. */
+    private fun finishMirrorPresentation(hold: Boolean = false) {
+        val holds = hold && screenStarted && presentationCoordinator.state == PresentationState.MIRROR_ACTIVE
+        if (holds) overlayState = overlayState.withMirrorHeld()
         mirrorGeneration = null
         mirrorRequested = false
         if (!overlayState.audioProjectionActive) {
             overlayState = overlayState.copy(connectedClient = null)
         }
         presentationCoordinator.onMirrorDisconnected()
+        if (holds) startPlaybackHold(MIRROR_HOLD_MS)
         syncPresentationState()
     }
 
@@ -1008,9 +1021,9 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         else overlayState = overlayState.copy(hold = null)
     }
 
-    private fun startPlaybackHold() {
+    private fun startPlaybackHold(durationMs: Long = PLAYBACK_HOLD_MS) {
         mainHandler.removeCallbacks(endPlaybackHold)
-        mainHandler.postDelayed(endPlaybackHold, PLAYBACK_HOLD_MS)
+        mainHandler.postDelayed(endPlaybackHold, durationMs)
     }
 
     /** Nothing followed the last playback, or the person wants to leave it. */
@@ -1035,7 +1048,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             if (mirrorSurfaceTimeout == null) {
                 val timeout = Runnable {
                     mirrorSurfaceTimeout = null
-                    if (presentationCoordinator.state == PresentationState.SWITCHING_TO_MIRROR) {
+                    // Behind another app there is no surface. The mirroring waits for the screen.
+                    if (screenStarted && presentationCoordinator.state == PresentationState.SWITCHING_TO_MIRROR) {
                         finishMirrorPresentation()
                     }
                 }
@@ -1132,7 +1146,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     }
 
     override fun hideAllSurfaces() {
-        if (overlayState.hold == PlaybackHold.VIDEO) return
+        if (overlayState.holdsPicture) return
         directFrameVisible = false
         mirrorSurfaceView.visibility = View.INVISIBLE
         directSurfaceView.visibility = View.INVISIBLE

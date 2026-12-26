@@ -200,11 +200,11 @@ class TvOverlayStateTest {
     @Test
     fun togglesResolutionAndHevcPresets() {
         val initial = TvOverlayState()
-        assertEquals(ResolutionPreset.UHD_4K, initial.resolutionPreset)
+        assertEquals(ResolutionPreset.FHD_1080P, initial.resolutionPreset)
         assertTrue(initial.hevcEnabled)
 
         val toggled = initial.toggleResolution().toggleHevc()
-        assertEquals(ResolutionPreset.FHD_1080P, toggled.resolutionPreset)
+        assertEquals(ResolutionPreset.UHD_4K, toggled.resolutionPreset)
         assertFalse(toggled.hevcEnabled)
     }
 
@@ -254,5 +254,25 @@ class TvOverlayStateTest {
         assertEquals("Song", held.visibleDirectAudio?.title)
         assertNull(held.withAudioStreamStarted(1).visibleDirectAudio)
         assertNull(held.withoutHold().visibleDirectAudio)
+    }
+
+    @Test
+    fun soundOfTheMirroredPhoneDoesNotOpenTheMusicScreenWhileItsLastPictureStays() {
+        val held = TvOverlayState().withAudioStreamStarted(4)
+            .withPresentation(PresentationState.MIRROR_ACTIVE)
+            .withMirrorHeld().withPresentation(PresentationState.IDLE)
+        assertEquals("held", held.screen)
+        assertEquals("home", held.withAudioStreamStopped(4).withoutHold().screen)
+        assertEquals("audio", held.withoutHold().screen)
+        assertEquals("loading", held.withoutHold().withPresentation(PresentationState.SWITCHING_TO_DIRECT).screen)
+    }
+
+    @Test
+    fun mirroringReplacesTheHeldPictureOfTheLastVideo() {
+        val mirroring = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withVideoHeld().withPresentation(PresentationState.IDLE)
+            .withPresentation(PresentationState.MIRROR_PREPARING)
+        assertNull(mirroring.hold)
+        assertEquals("video", mirroring.withPresentation(PresentationState.MIRROR_ACTIVE).screen)
     }
 }

@@ -351,3 +351,21 @@ AirPlay no ofrece una orden propia de anterior o siguiente para vídeo: el TV la
 | Calidad inicial del vídeo adaptativo | La estimación por defecto de Media3 | 8 Mbit/s hasta la primera medición |
 
 La reserva de sonido añade unos 0,2 s al inicio de la música.
+
+## Duplicación de pantalla (2026-12-26)
+
+Decisión de producto: volver a ofrecerla, con los cambios entre duplicación, vídeo directo y música como prioridad. Sustituye a la decisión del 2026-12-24.
+
+**Implementado** y comprobado en el emulador con `scripts/check_mirroring.py`: 14 situaciones de imagen y 15 de cambios de modo. Validación en el TV con un iPhone real **pendiente**: puertas 2, 3, 10 y 32 a 34. El emulador no cubre FairPlay, iOS real ni AAC-ELD.
+
+| Situación | Antes | Ahora |
+|---|---|---|
+| Primera imagen de 1 MB | Superaba el límite de 480 KB y cerraba la conexión | Límite de 4 MB |
+| Decodificador ocupado | Se descartaban imágenes comprimidas | El móvil espera; no se descarta ninguna |
+| Decodificador nuevo | Esperaba otra imagen completa, que iOS no repite | Repite desde la última completa (hasta 24 MB) |
+| Inicio de la TV y regreso | La imagen no volvía | El decodificador sigue sin pantalla y la imagen vuelve al instante |
+| Vídeo directo mientras se duplica | El sonido del móvil lo cerraba a los 4 s | El sonido de la duplicación espera a que termine el vídeo |
+| Duplicar sobre música | Sin imagen | Imagen en 0,9 s |
+| Fin de la duplicación | Quedaba la última imagen | Inicio en unos 2 s |
+
+Política de cambios: manda lo último que la persona abre, un solo decodificador a la vez, y la última imagen se mantiene 1,5 s por si le sigue un vídeo.

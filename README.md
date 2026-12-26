@@ -51,13 +51,13 @@ La ejecución verifica la firma y compara el SHA-256 del certificado antes de su
 | Incluido | Excluido (v2.0) |
 |----------|-----------------|
 | Proceso aislado `:session` + SharedMemory SPSC | Reemplazo del motor C por Rust/Kotlin puro |
-| Vídeo directo y música por AirPlay, sin duplicar pantalla | GLSurfaceView / OpenGL ES (PiP y Split-Screen) |
+| Vídeo directo y música por AirPlay, y duplicar pantalla | GLSurfaceView / OpenGL ES (PiP y Split-Screen) |
 | Video web directo 4K HDR (Media3 ExoPlayer) | Mezclador multi-bus con ducking |
 | Audio PCM 48 kHz (ALAC nativo / AAC MediaCodec → Oboe) + offset ± ms | Reloj PTP multiroom |
 | DACP obligatorio | USB CDC-NCM |
 | | Emparejamiento HomeKit persistente |
 
-La duplicación de pantalla está desactivada. El receptor no la anuncia al iPhone, no abre su puerto y rechaza su negociación. El código se conserva y se reactiva con `SCREEN_MIRRORING_ENABLED` en `MdnsAdvertiser.kt`.
+La duplicación de pantalla está activada, a 1080p por defecto. El iPhone envía una sola imagen completa al empezar y al girar; después solo envía cambios. Por eso el receptor no descarta ninguna imagen comprimida y guarda las recibidas desde la última completa, para rehacer el decodificador sin esperar otra. `scripts/check_mirroring.py` lo mide con un iPhone simulado. Se desactiva con `SCREEN_MIRRORING_ENABLED` en `MdnsAdvertiser.kt`.
 
 ## Arquitectura (3 capas)
 

@@ -13,13 +13,13 @@ class MirrorFrameGateTest {
         var now = 0L
         val watchdog = MirrorOutputWatchdog(allowLegacyOutputProgress = true) { now }
         watchdog.awaitFirstFrame()
-        watchdog.onFrameQueued()
+        repeat(8) { watchdog.onFrameQueued() }
         now += 2_000
         watchdog.onOutputReleased()
         assertTrue(watchdog.renderStalled())
 
         watchdog.onFrameRendered()
-        repeat(4) { watchdog.onFrameQueued() }
+        repeat(16) { watchdog.onFrameQueued() }
         now += 2_000
         watchdog.onOutputReleased()
         assertFalse(watchdog.renderStalled())
@@ -113,17 +113,17 @@ class MirrorFrameGateTest {
     }
 
     @Test
-    fun oneQueuedFrameWithoutRenderConfirmationTriggersStartupRecovery() {
+    fun queuedFramesWithoutRenderConfirmationTriggerStartupRecovery() {
         var nowMs = 0L
         val watchdog = MirrorOutputWatchdog { nowMs }
         watchdog.awaitFirstFrame()
-        watchdog.onFrameQueued()
+        repeat(8) { watchdog.onFrameQueued() }
         nowMs = 1_999
         assertFalse(watchdog.renderStalled())
         nowMs++
         assertTrue(watchdog.renderStalled())
         watchdog.beginRecovery()
-        repeat(4) { watchdog.onFrameQueued() }
+        repeat(16) { watchdog.onFrameQueued() }
         nowMs += 4_999
         assertFalse(watchdog.recoveryExpired())
         nowMs++
@@ -139,14 +139,14 @@ class MirrorFrameGateTest {
         assertTrue(watchdog.recoveryExpired())
 
         watchdog.onFrameRendered()
-        repeat(3) { watchdog.onFrameQueued() }
+        repeat(15) { watchdog.onFrameQueued() }
         nowMs += 30_000
         assertFalse(watchdog.renderStalled())
         assertFalse(watchdog.recoveryExpired())
 
-        repeat(4) { watchdog.onFrameQueued() }
+        repeat(16) { watchdog.onFrameQueued() }
         watchdog.onFrameRendered()
-        repeat(4) { watchdog.onFrameQueued() }
+        repeat(16) { watchdog.onFrameQueued() }
         nowMs += 2_000
         assertTrue(watchdog.renderStalled())
     }

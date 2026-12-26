@@ -1,4 +1,4 @@
-"""Speaks the parts of AirPlay that an iPhone uses for music and direct video.
+"""Speaks the parts of AirPlay that an iPhone uses for music, direct video and screen mirroring.
 
 The music is sent as unencrypted Apple Lossless tones, because the keys of a real iPhone need FairPlay.
 """
@@ -61,6 +61,7 @@ class Connection:
         self.socket.settimeout(15)
         self.reader = self.socket.makefile("rb")
         self.sequence = 0
+        self.secret = b""
         self.lock = threading.Lock()
 
     def request(self, method, target, headers=None, body=b"", ok=(200,)):
@@ -84,7 +85,7 @@ class Connection:
         curve = X25519PrivateKey.generate()
         curve_public = curve.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         _, reply = self.request("POST", "/pair-verify", binary, b"\1\0\0\0" + curve_public + public)
-        secret = curve.exchange(X25519PublicKey.from_public_bytes(reply[:32]))
+        self.secret = secret = curve.exchange(X25519PublicKey.from_public_bytes(reply[:32]))
         key = hashlib.sha512(b"Pair-Verify-AES-Key" + secret).digest()[:16]
         iv = hashlib.sha512(b"Pair-Verify-AES-IV" + secret).digest()[:16]
         cipher = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
@@ -120,7 +121,7 @@ class Music:
     def __init__(self, phone):
         self.phone = phone
         self.uri = f"rtsp://{phone.host}/{random.getrandbits(32)}"
-        self.control = Connection((phone.host, phone.raop_port), "RTSP/1.0", phone.identity())
+        self.control = self._connect()
         self.audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.audio.bind(("127.0.0.1", 0))
         self.sync = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -135,24 +136,30 @@ class Music:
         self.requests = 0
         self.sent = {}
 
-        self.control.pair()
+        self._negotiate(self.sync.getsockname()[1])
+        threading.Thread(target=self._answer_requests, daemon=True).start()
+        self._rtsp("RECORD", {"Range": "npt=0-", "Session": "1", "RTP-Info": self._rtp_info()})
+        self.sender = threading.Thread(target=self._send, daemon=True)
+        self.sender.start()
+
+    def _connect(self):
+        control = Connection((self.phone.host, self.phone.raop_port), "RTSP/1.0", self.phone.identity())
+        control.pair()
+        return control
+
+    def _negotiate(self, port):
         sdp = "\r\n".join([
             "v=0", "o=iTunes 1 0 IN IP4 127.0.0.1", "s=iTunes", "c=IN IP4 127.0.0.1", "t=0 0",
             "m=audio 0 RTP/AVP 96", "a=rtpmap:96 AppleLossless",
             f"a=fmtp:96 {FRAMES} 0 16 40 10 14 2 255 0 0 {RATE}", "",
         ]).encode()
         self._rtsp("ANNOUNCE", {"Content-Type": "application/sdp"}, sdp)
-        port = self.sync.getsockname()[1]
         headers, _ = self._rtsp("SETUP", {
             "Transport": f"RTP/AVP/UDP;unicast;mode=record;control_port={port};timing_port={port}"
         })
         ports = dict(part.split("=") for part in headers["transport"].split(";") if "=" in part)
-        self.audio_target = phone.open_udp(int(ports["server_port"]))
-        self.control_target = phone.open_udp(int(ports["control_port"]))
-        threading.Thread(target=self._answer_requests, daemon=True).start()
-        self._rtsp("RECORD", {"Range": "npt=0-", "Session": "1", "RTP-Info": self._rtp_info()})
-        self.sender = threading.Thread(target=self._send, daemon=True)
-        self.sender.start()
+        self.audio_target = self.phone.open_udp(int(ports["server_port"]))
+        self.control_target = self.phone.open_udp(int(ports["control_port"]))
 
     def _rtsp(self, method, headers=None, body=b""):
         return self.control.request(method, self.uri, headers, body)
@@ -333,6 +340,182 @@ class Video:
             return
 
 
+@dataclass(frozen=True)
+class Screen:
+    """What the phone shows: H.264 pictures with one key picture at the start, as iOS encodes them."""
+    config: bytes
+    frames: list
+    width: int
+    height: int
+    rate: int
+
+
+class Mirror:
+    """Screen mirroring. The keys of a real iPhone need FairPlay, so these come from the pairing alone."""
+
+    def __init__(self, phone, sound=False):
+        self.phone = phone
+        self.uri = f"rtsp://{phone.host}/{random.getrandbits(32)}"
+        self.session = str(uuid.uuid4()).upper()
+        self.control = Connection((phone.host, phone.raop_port), "RTSP/1.0", phone.identity())
+        self.control.pair()
+        self._setup({"sessionUUID": self.session, "timingProtocol": "NTP", "timingPort": 7_010, "isScreenMirroringSession": True})
+        self.open = True
+        self.lock = threading.Lock()
+        self.data = None
+        self.screen = None
+        self.next = 0
+        self.shown = {}  # The time when each picture left the phone.
+        self.blocked = 0.0
+        self.paused = False
+        self.error = None
+        self.sound = None
+        self.start_picture()
+        self.control.request("RECORD", self.uri, {"Range": "npt=0-", "Session": "1"})
+        if sound:
+            self.sound = MirrorSound(self)
+        threading.Thread(target=self._send, daemon=True).start()
+
+    def _setup(self, content):
+        _, body = self.control.request("SETUP", self.uri, {"Content-Type": "application/x-apple-binary-plist"},
+                                       plistlib.dumps(content, fmt=plistlib.FMT_BINARY))
+        return plistlib.loads(body)
+
+    def _teardown(self, kind):
+        self.control.request("TEARDOWN", self.uri, {"Content-Type": "application/x-apple-binary-plist"},
+                             plistlib.dumps({"streams": [{"type": kind}]}, fmt=plistlib.FMT_BINARY))
+
+    def start_picture(self):
+        """Opens the picture. iOS does it again after a direct video, on the same session."""
+        stream = random.getrandbits(62)
+        self._setup({"streams": [{"type": 110, "streamConnectionID": stream}]})
+        secret = self.control.secret
+        key = hashlib.sha512(secret[:16] + secret).digest()[:16]
+        self.cipher = Cipher(
+            algorithms.AES(hashlib.sha512(f"AirPlayStreamKey{stream}".encode() + key).digest()[:16]),
+            modes.CTR(hashlib.sha512(f"AirPlayStreamIV{stream}".encode() + key).digest()[:16])
+        ).encryptor()
+        self.connect()
+
+    def connect(self):
+        data = socket.create_connection((self.phone.host, self.phone.mirror_port), 10)
+        data.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        # A phone keeps little in its own buffers, so a TV that stops reading soon holds it back.
+        data.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 * 1024)
+        data.settimeout(30)
+        self.data = data
+
+    def reconnect(self):
+        """Some senders open the picture connection again when its size changes."""
+        with self.lock:
+            self.data.close()
+            time.sleep(0.2)
+            self.connect()
+
+    def stop_picture(self):
+        with self.lock:
+            self.screen = None
+            self._teardown(110)
+            self.data.close()
+
+    def show(self, screen):
+        """Changes the picture of the phone, for example when it turns."""
+        with self.lock:
+            self.screen, self.next = screen, 0
+            self.shown = {}
+            self._packet(1, screen.config, struct.pack("<ff", screen.width, screen.height))
+
+    def hold(self):
+        """A picture that does not change. The phone sends a sign of life only."""
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def end(self, teardown=True):
+        self.open = False
+        if self.sound:
+            self.sound.stop()
+        with self.lock:
+            if teardown:
+                self._teardown(110)
+                self.control.request("TEARDOWN", self.uri)
+            self.control.close()
+            self.data.close()
+
+    def _packet(self, kind, payload, size=b""):
+        now = time.time() + 2_208_988_800
+        header = bytearray(128)
+        struct.pack_into("<IBB", header, 0, len(payload), kind, 0)
+        struct.pack_into("<II", header, 8, int(now % 1 * 2**32), int(now))
+        header[16:16 + len(size)] = size
+        header[40:40 + len(size)] = size
+        self.data.sendall(bytes(header) + payload)
+
+    def _sign_of_life(self):
+        with self.lock:
+            try:
+                if self.open and self.screen:
+                    self._packet(2, b"")
+            except OSError as error:
+                self.error = repr(error)
+                self.screen = None
+
+    def _send(self):
+        due = alive = time.monotonic()
+        while self.open:
+            screen = self.screen
+            if screen is None or self.paused or self.next >= len(screen.frames):
+                time.sleep(0.02)
+                due = time.monotonic()
+                if due - alive >= 1:
+                    alive = due
+                    self._sign_of_life()
+                continue
+            try:
+                with self.lock:
+                    if self.screen is not screen:
+                        continue
+                    began = time.monotonic()
+                    self.shown[self.next] = began
+                    self._packet(0, self.cipher.update(screen.frames[self.next]))
+                    self.blocked = max(self.blocked, time.monotonic() - began)
+                    self.next += 1
+            except OSError as error:
+                if self.open and self.screen is screen:
+                    self.error = repr(error)
+                    self.screen = None
+                continue
+            due += 1 / screen.rate
+            time.sleep(max(0.0, due - time.monotonic()))
+
+
+class MirrorSound(Music):
+    """The sound of the phone while it mirrors. It shares the control connection with the picture."""
+
+    def __init__(self, mirror):
+        self.mirror = mirror
+        super().__init__(mirror.phone)
+        self.uri = mirror.uri
+
+    def _connect(self):
+        return self.mirror.control
+
+    def _negotiate(self, port):
+        reply = self.mirror._setup({"streams": [{
+            "type": 96, "ct": 2, "sr": RATE, "spf": FRAMES, "controlPort": port, "usingScreen": True
+        }]})["streams"][0]
+        self.audio_target = self.phone.open_udp(reply["dataPort"])
+        self.control_target = self.phone.open_udp(reply["controlPort"])
+
+    def tone(self, hz):
+        self.packets = self.phone.tone(hz)
+
+    def stop(self):
+        self.open = False
+        self.packets = None
+
+
 class RemoteControl:
     """The service of the phone that receives the buttons of the TV. It answers mDNS questions by itself."""
 
@@ -364,11 +547,13 @@ class RemoteControl:
 
 
 class Phone:
-    def __init__(self, airplay_port, raop_port, open_udp=lambda port: ("127.0.0.1", port), host="127.0.0.1"):
+    def __init__(self, airplay_port, raop_port, open_udp=lambda port: ("127.0.0.1", port), host="127.0.0.1",
+                 mirror_port=7_100):
         self.host = host
         self.airplay_port = airplay_port
         self.raop_port = raop_port
         self.open_udp = open_udp
+        self.mirror_port = mirror_port
         self._tones = {}
 
     def identity(self):

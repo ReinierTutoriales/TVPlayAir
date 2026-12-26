@@ -13,6 +13,7 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
     private var describedAfterVideo = false
     private var audibleMs = 0.0
     private var lastAudibleAtMs = 0L
+    private var mirrorSound = false
 
     @Synchronized
     fun onVideoStarted() {
@@ -29,6 +30,16 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
         audibleMs = 0.0
     }
 
+    /**
+     * The sound of a mirrored screen stays open while that phone plays a video on the TV.
+     * It is not a new choice, so it returns only when the video ends.
+     */
+    @Synchronized
+    fun onAudioSession(ofMirroring: Boolean) {
+        mirrorSound = ofMirroring
+        audibleMs = 0.0
+    }
+
     /** The sender described what its audio session plays. With sound, that is a choice after the video. */
     @Synchronized
     fun onAudioDescribed() {
@@ -40,7 +51,7 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
     /** Returns true once, when the audio must be presented and any video must end. */
     @Synchronized
     fun onPcm(peak: Int, durationMs: Double): Boolean {
-        if (!superseded || peak < AUDIBLE_PEAK) return false
+        if (!superseded || peak < AUDIBLE_PEAK || (videoPlaying && mirrorSound)) return false
         val now = nowMs()
         // Audio that the sender had already buffered can still arrive.
         if (videoPlaying && !describedAfterVideo && now - videoStartedAtMs < SETTLE_MS) return false

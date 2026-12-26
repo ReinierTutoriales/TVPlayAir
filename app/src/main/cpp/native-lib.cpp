@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "oboe_consumer.hpp"
+#include "session_producer.hpp"
 #include "shared_ring_buffer.hpp"
 #include "video_consumer_ring.hpp"
 
@@ -31,8 +32,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeCreateProducerBuffer(
     JNIEnv*, jobject, jint kind) {
     // NativeSharedMemory.kt holds the same sizes.
-    if (kind == 0) return createProducerBuffer("tvplayair-video", 16 * 1024 * 1024,
-                                                32, 480 * 1024, gProducerVideo);
+    if (kind == 0) return createProducerBuffer("tvplayair-video", 32 * 1024 * 1024,
+                                                8, tvplayair::kMaxVideoPacketBytes, gProducerVideo);
     if (kind == 1) return createProducerBuffer("tvplayair-audio", 1280 * 1024,
                                                 256, 4 * 1024, gProducerAudio);
     return -1;
@@ -108,9 +109,15 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeReadVideoPacket(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeDiscardPendingVideoPackets(
+Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeRequestVideoRestart(
     JNIEnv*, jobject, jlong epoch) {
-    gConsumerVideo.discardPending(epoch);
+    gConsumerVideo.requestRestart(epoch);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeVideoRestartRequests(
+    JNIEnv*, jobject) {
+    return static_cast<jint>(gProducerVideo.restartRequests());
 }
 
 extern "C" JNIEXPORT void JNICALL

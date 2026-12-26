@@ -79,4 +79,24 @@ class AudioTakeoverTest {
         takeover.onAudioDescribed()
         assertEquals(null, play(5_000, peak = 0))
     }
+
+    @Test
+    fun theSoundOfTheMirroredScreenWaitsForTheVideoToEnd() {
+        takeover.onAudioSession(ofMirroring = true)
+        takeover.onVideoStarted()
+        now += 60_000
+        takeover.onAudioDescribed()
+        assertEquals(null, play(10_000))
+        takeover.onVideoEnded()
+        assertEquals(800, play(5_000))
+    }
+
+    @Test
+    fun musicFromAnotherSessionStillReplacesAVideoOpenedWhileMirroring() {
+        takeover.onAudioSession(ofMirroring = true)
+        takeover.onVideoStarted()
+        now += 60_000
+        takeover.onAudioSession(ofMirroring = false)
+        assertEquals(1_500, play(5_000))
+    }
 }

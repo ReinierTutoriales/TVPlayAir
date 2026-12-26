@@ -140,7 +140,7 @@ static void testVideoConsumerRemapInvalidatesStaleWorker() {
         while (run.load()) {
             const auto result = consumer.readPacket(oldEpoch, &value, sizeof(value), &size, generation);
             assert(result == RingResult::Empty || result == RingResult::Invalid);
-            consumer.discardPending(oldEpoch);
+            consumer.requestRestart(oldEpoch);
         }
     });
 
@@ -152,9 +152,16 @@ static void testVideoConsumerRemapInvalidatesStaleWorker() {
     assert(producer.writePacket(&packet, sizeof(packet), generation) == RingResult::Ok);
     uint32_t value = 0, size = 0;
     assert(consumer.readPacket(oldEpoch, &value, sizeof(value), &size, generation) == RingResult::Invalid);
-    consumer.discardPending(oldEpoch);
+    consumer.requestRestart(oldEpoch);
     assert(consumer.readPacket(consumer.epoch(), &value, sizeof(value), &size, generation) == RingResult::Ok);
     assert(size == sizeof(packet) && value == packet);
+
+    // A stale decoder cannot restart the stream of the current one.
+    assert(producer.restartRequests() == 0);
+    assert(producer.writePacket(&packet, sizeof(packet), generation) == RingResult::Ok);
+    consumer.requestRestart(consumer.epoch());
+    assert(producer.restartRequests() == 1);
+    assert(consumer.readPacket(consumer.epoch(), &value, sizeof(value), &size, generation) == RingResult::Empty);
 
     run.store(false);
     oldWorker.join();

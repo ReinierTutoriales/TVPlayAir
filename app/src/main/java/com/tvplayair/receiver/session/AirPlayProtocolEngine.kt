@@ -41,6 +41,7 @@ interface AirPlayProtocolEngine {
     fun stop()
     fun updatePlaybackTelemetry(playbackId: Long, telemetry: DirectPlaybackTelemetry)
     fun finishDirectPlayback(playbackId: Long, endedNaturally: Boolean = false)
+    fun stopMirroring()
     fun currentGenerationId(): Int
 }
 

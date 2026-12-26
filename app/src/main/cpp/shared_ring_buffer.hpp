@@ -19,7 +19,7 @@ static_assert(std::atomic<uint32_t>::is_always_lock_free,
               "SPSC requiere atomics lock-free");
 
 constexpr uint32_t kRingMagic = 0x5456504C;
-constexpr uint32_t kRingVersion = 2;
+constexpr uint32_t kRingVersion = 3;
 constexpr size_t kCacheLine = 64;
 
 enum class RingResult : uint32_t {
@@ -35,6 +35,8 @@ struct alignas(kCacheLine) RingHeader {
     alignas(kCacheLine) std::atomic<uint32_t> writePos;
     alignas(kCacheLine) std::atomic<uint32_t> readPos;
     std::atomic<uint32_t> droppedPackets;
+    // The consumer raises this to ask for the stream again from its last key frame.
+    alignas(kCacheLine) std::atomic<uint32_t> restartRequests;
 };
 
 struct PacketHeader {
@@ -99,7 +101,7 @@ public:
                 detach();
                 return false;
             }
-            std::memset(mapped, 0, required);
+            // New shared memory is already zero. Writing to all of it would only reserve RAM.
             header_ = new (mapped) RingHeader;
             header_->magic = kRingMagic;
             header_->version = kRingVersion;
@@ -110,6 +112,7 @@ public:
             header_->writePos.store(0, std::memory_order_relaxed);
             header_->readPos.store(0, std::memory_order_relaxed);
             header_->droppedPackets.store(0, std::memory_order_relaxed);
+            header_->restartRequests.store(0, std::memory_order_relaxed);
         }
         if (!valid()) {
             detach();
@@ -213,6 +216,22 @@ public:
         }
         header_->readPos.store(read, std::memory_order_release);
         return read - first;
+    }
+
+    // Producer only: check before preparing a packet that would not fit.
+    bool isFull() const {
+        if (!valid()) return false;
+        const uint32_t read = header_->readPos.load(std::memory_order_acquire);
+        return header_->writePos.load(std::memory_order_relaxed) - read >= header_->capacity;
+    }
+
+    // Consumer only.
+    void requestRestart() {
+        if (valid()) header_->restartRequests.fetch_add(1, std::memory_order_release);
+    }
+
+    uint32_t restartRequests() const {
+        return valid() ? header_->restartRequests.load(std::memory_order_acquire) : 0;
     }
 
     uint32_t droppedPackets() const {

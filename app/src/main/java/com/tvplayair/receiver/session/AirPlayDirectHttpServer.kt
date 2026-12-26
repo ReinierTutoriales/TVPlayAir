@@ -94,6 +94,7 @@ class AirPlayDirectHttpServer(
                         playbackEvents.openMirror { id ->
                             Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                 "route=direct id=$id event=handoff next=mirror generation=$generation")
+                            audioTakeover.onVideoEnded()
                             fcupRequests.reset()
                             latestTelemetry.set(idleTelemetry)
                         }
@@ -151,7 +152,8 @@ class AirPlayDirectHttpServer(
                 }
             }
         },
-        onAudioDescribed = audioTakeover::onAudioDescribed
+        onAudioDescribed = audioTakeover::onAudioDescribed,
+        onAudioSession = audioTakeover::onAudioSession
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
@@ -228,6 +230,11 @@ class AirPlayDirectHttpServer(
             if (position >= latestTelemetry.get().durationSec - 1.0) return false
             startDirectPlayback(sessionKey, item.copy(startPosition = position), explicit = false)
         }
+
+    /** Closing the control connection is what tells the phone that mirroring ended. */
+    override fun stopMirroring() {
+        mirrorReceiver.activeOwner()?.let(raopRtspServer::disconnect)
+    }
 
     override fun currentGenerationId(): Int = generationId.get()
 
