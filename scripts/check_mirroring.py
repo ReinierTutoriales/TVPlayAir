@@ -281,6 +281,11 @@ def main():
             mirror("mirroring starts over the video", start(wide, sound=True), within=6, sound="phone", hold=14)
             session["film"].end(stop=False)
             end("mirroring over a video ends")
+            mirror("mirroring starts before the person leaves it", start(wide, sound=True), sound="phone", hold=8)
+            check.step("the Back key leaves the mirroring", lambda: shell("input keyevent BACK"), "standby", "silence",
+                       within=2, hold=7)
+            left = session.pop("mirror")
+            left.open = left.sound.open = False
             for turn in range(3):
                 mirror(f"quick start {turn + 1}", start(wide, sound=True), sound="phone", hold=6)
                 session["mirror"].end()
