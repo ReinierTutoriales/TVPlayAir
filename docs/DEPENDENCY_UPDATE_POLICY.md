@@ -17,6 +17,32 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 5. No declarar actualización completa si alguna versión sigue pendiente, el build falla o la compatibilidad no se ha demostrado.
 6. Revisar dependencias transitivas y CVEs, generar evidencia CI y registrar excepciones con fecha de revisión.
 
+## Estado verificado 2026-12-26
+
+| Componente | Antes | Ahora | Motivo y fuente |
+|---|---|---|---|
+| Kotlin y complemento de Compose | 2.4.21 | **2.5.0** | Última estable, y la que AGP 9.6 usará por defecto. [Novedades](https://kotlinlang.org/docs/whatsnew25.html) |
+| `gradle/actions/setup-gradle` | 6.4.1 | **6.5.0** | Última publicada |
+| `actions/download-artifact` | 7.0.0 | **8.0.2** | Última publicada |
+| `actions/upload-artifact` | 7.0.0 | **7.0.2** | Última publicada |
+| NDK | 30.0.16248370 | 30.0.16248370 | Última estable; r31 sigue en beta. [Anuncios](https://groups.google.com/g/android-ndk-announce) |
+
+Dependabot revisa cada semana Gradle y las acciones de CI (`.github/dependabot.yml`). El NDK, CMake y el SDK se revisan a mano.
+
+`targetSdk` sigue en 35: subirlo cambia los permisos de red local y de segundo plano, no la calidad ni la velocidad. Requiere una prueba propia en el TV.
+
+### Fallos recientes contrastados el 2026-12-26
+
+| Fallo publicado en proyectos de vídeo y AirPlay | En TVPlayAir |
+|---|---|
+| Android 14 deja de anunciar el equipo si la red reparte muchas direcciones IPv6 | **Corregido**: con 6 o más, la app se anuncia sola con su dirección IPv4 (`MdnsResponder`) |
+| El identificador del mando remoto pierde los ceros iniciales | Ya cubierto (`isSameDacpService`) |
+| Lista HLS sin extensión `.m3u8` | Ya cubierto (se repite como HLS) |
+| `/scrub` o `/rate` sin valor o con `nan` | Ya cubierto (se ignoran) |
+| Segundo canal `/reverse` de otra sesión | Ya cubierto (canal en espera) |
+| Volver a duplicar antes de que acabe un vídeo | Ya cubierto y medido (`check_mirroring.py`) |
+| Fuga de memoria en Fire TV Stick 4K al pasar un decodificador de una superficie provisional a la pantalla | Sin corrección publicada. No ocurre con `MediaCodec` directo, que es lo que usa la duplicación |
+
 ## Estado verificado 2026-12-24
 
 | Componente | Antes | Ahora | Motivo y fuente |
@@ -32,10 +58,9 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 
 Excepciones, por revisar en la próxima actualización:
 
-- Kotlin sigue en 2.4.21. La versión 2.5.0 se publicó el 2 de diciembre de 2026 y cambia el compilador y el plugin de Compose, por lo que requiere un cambio propio. [Versiones de Kotlin](https://kotlinlang.org/docs/releases.html)
 - TV Material 1.1.0 es la última publicada. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/tv)
 - Media3 usa una candidata (rc02, 2026-12-21). Las notas de la rama `main` fechan la estable el 2027-01-06. Pasar a ella entonces.
-- NDK 30.0.16248370 y CMake 4.1.2 se mantienen. No se comprobó si existe una versión posterior.
+- CMake 4.1.2 se mantiene. No se comprobó si el SDK ofrece una versión posterior.
 - No se revisaron las CVE de las dependencias transitivas.
 
 ### Ramas de desarrollo revisadas el 2026-12-24

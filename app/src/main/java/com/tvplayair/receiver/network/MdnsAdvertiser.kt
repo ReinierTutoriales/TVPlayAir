@@ -2,15 +2,19 @@ package com.tvplayair.receiver.network
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.session.ReceiverAvailability
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.util.UUID
 
 /** Set this to false to receive direct video and audio only. */
@@ -118,6 +122,11 @@ class MdnsAdvertiser(
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
         private const val SLOW_RETRY_MS = 30_000L
         private const val VERIFY_TIMEOUT_MS = 10_000L
+        // Each address adds about 110 bytes to an answer that Android limits to 1500.
+        private const val MANY_IPV6_ADDRESSES = 6
+
+        internal fun overflowsSystemMdns(sdk: Int, ipv6Addresses: Int): Boolean =
+            sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && ipv6Addresses >= MANY_IPV6_ADDRESSES
 
         private val escapedByte = Regex("""\\(\d{3})""")
 
@@ -142,6 +151,9 @@ class MdnsAdvertiser(
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeNetwork: Network? = null
     private var activeConfig: AirPlayAdvertiseConfig? = null
+    private var link: LinkProperties? = null
+    private var responder: MdnsResponder? = null
+    private var responderAddress: Inet4Address? = null
 
     @Synchronized
     fun start(config: AirPlayAdvertiseConfig) {
@@ -180,6 +192,7 @@ class MdnsAdvertiser(
             return
         }
         onAirPlayAvailability(ReceiverAvailability.STARTING)
+        startResponder(config)
         registerService(
             serviceName = { attempt -> MdnsTxtRecords.buildAirPlayServiceName(config, attempt) },
             serviceType = MdnsTxtRecords.AIRPLAY_SERVICE_TYPE,
@@ -198,12 +211,45 @@ class MdnsAdvertiser(
     private fun unregisterAdvertisements() {
         advertisements.values.forEach { it.stop() }
         advertisements.clear()
+        responder?.stop()
+        responder = null
+        responderAddress = null
+    }
+
+    private fun ipv4Address(properties: LinkProperties?): Inet4Address? =
+        properties?.linkAddresses?.firstNotNullOfOrNull { it.address as? Inet4Address }
+
+    private fun needsResponder(properties: LinkProperties?): Boolean =
+        properties?.interfaceName != null && ipv4Address(properties) != null &&
+            overflowsSystemMdns(Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address })
+
+    private fun startResponder(config: AirPlayAdvertiseConfig) {
+        val properties = link?.takeIf(::needsResponder) ?: return
+        val address = ipv4Address(properties) ?: return
+        Log.i(TAG, "Announcing without the system: ${properties.linkAddresses.size} addresses")
+        responderAddress = address
+        responder = MdnsResponder(
+            services = listOf(
+                MdnsService(
+                    MdnsTxtRecords.buildAirPlayServiceName(config), MdnsTxtRecords.AIRPLAY_SERVICE_TYPE,
+                    config.airPlayPort, MdnsTxtRecords.buildAirPlayTxt(config)
+                ),
+                MdnsService(
+                    MdnsTxtRecords.buildRaopServiceName(config), MdnsTxtRecords.RAOP_SERVICE_TYPE,
+                    config.raopPort, MdnsTxtRecords.buildRaopTxt(config)
+                )
+            ),
+            hostName = "tvplayair-" + config.deviceId.filter(Char::isLetterOrDigit).lowercase(),
+            address = address,
+            interfaceName = checkNotNull(properties.interfaceName)
+        ).apply { start() }
     }
 
     private fun registerNetworkCallback() {
         val cm = connectivityManager ?: return
         if (networkCallback != null) return
         activeNetwork = cm.activeNetwork
+        link = null
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 synchronized(this@MdnsAdvertiser) {
@@ -212,7 +258,18 @@ class MdnsAdvertiser(
                         "route=network event=default_available handle=${network.networkHandle}")
                     if (activeNetwork == network) return
                     activeNetwork = network
+                    link = null
                     reregister("network change")
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                synchronized(this@MdnsAdvertiser) {
+                    if (networkCallback !== this) return
+                    link = linkProperties
+                    val changed = if (responder == null) needsResponder(linkProperties)
+                    else ipv4Address(linkProperties) != responderAddress
+                    if (changed) reregister("address change")
                 }
             }
 
@@ -223,6 +280,7 @@ class MdnsAdvertiser(
                         "route=network event=default_lost handle=${network.networkHandle}")
                     if (activeNetwork == network) {
                         activeNetwork = null
+                        link = null
                         unregisterAdvertisements()
                         onAirPlayAvailability(ReceiverAvailability.NETWORK_UNAVAILABLE)
                     }
@@ -294,6 +352,11 @@ class MdnsAdvertiser(
         }
 
         fun register() {
+            if (responder != null) {
+                if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.AVAILABLE)
+                verify(serviceName(0))
+                return
+            }
             val info = NsdServiceInfo().apply {
                 this.serviceName = this@Advertisement.serviceName(minOf(failures, retryDelaysMs.size))
                 this.serviceType = this@Advertisement.serviceType
@@ -387,6 +450,7 @@ class MdnsAdvertiser(
                 return
             }
             announcedAgain = true
+            if (responder != null) return // It keeps answering by itself.
             Log.w(TAG, "$serviceType is registered but not visible; announcing it again")
             stop()
             register()
