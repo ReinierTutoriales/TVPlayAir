@@ -49,3 +49,5 @@ Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 
 | **32. Sharp screen** | Mirror a detailed photo and turn the phone 10 times: the picture never freezes, breaks up or disconnects | `PENDING` | |
 | **33. Mirroring and AirPlay in turn** | Mirror, open a full-screen video, close it, play music and mirror again, 10 times: each one replaces the other, with its own sound and without reconnecting by hand | `PENDING` | |
 | **34. Mirroring on weak Wi-Fi** | Walk away from the router until the picture stops, then return: it recovers by itself without broken blocks | `PENDING` | |
+| **35. Screen off** | With permission to open over other apps, turn the TV off with the remote and send music, then a video: the screen turns on. Turn it off during music: the next song does not turn it on | `PENDING` | |
+| **36. Long rest** | Leave the TV idle for a day with the app closed: the iPhone still finds it and it plays at once | `PENDING` | |

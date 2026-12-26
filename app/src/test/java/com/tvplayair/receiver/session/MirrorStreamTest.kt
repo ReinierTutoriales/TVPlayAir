@@ -30,6 +30,30 @@ class MirrorStreamTest {
     }
 
     @Test
+    fun aConnectionThatEndsFreesOnlyItsOwnPictures() {
+        val shown = add(frame(10, key = true))
+        stream.release(generation = 2)
+        assertEquals(shown, take())
+        stream.release(generation = 1)
+        assertFalse(stream.restart())
+        assertTrue(add(frame(100, key = true)) === take())
+    }
+
+    @Test
+    fun aPictureEndsTheLongWaitOfAnEmptyStream() {
+        val reader = Executors.newSingleThreadExecutor()
+        val next = reader.submit<MirrorFrame?> { stream.peek(waitMs = 1, emptyWaitMs = 60_000)?.frame }
+        Thread.sleep(60)
+        assertFalse(next.isDone)
+        val added = add(frame(10, key = true))
+        assertEquals(added, next.get(5, TimeUnit.SECONDS))
+        stream.advance(added)
+        // A shown picture can still be repeated, so the reader comes back soon.
+        assertEquals(null, stream.peek(waitMs = 1, emptyWaitMs = 60_000))
+        reader.shutdownNow()
+    }
+
+    @Test
     fun onlyTheNewestOfTheOldPicturesIsShown() {
         repeat(3) { add(frame(10, key = it == 0)) }
         now = 1_000

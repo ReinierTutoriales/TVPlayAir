@@ -137,7 +137,7 @@ object RtspMessageParser {
             if (idx <= 0) continue
             val key = line.substring(0, idx).trim().lowercase(Locale.US)
             if (key == "volume") {
-                val db = line.substring(idx + 1).trim().toDoubleOrNull() ?: return null
+                val db = line.substring(idx + 1).trim().toDoubleOrNull()?.takeUnless { it.isNaN() } ?: return null
                 if (db <= -144.0) return 0f
                 val clamped = db.coerceIn(-30.0, 0.0)
                 return 10.0.pow(clamped / 20.0).toFloat().coerceIn(0f, 1f)

@@ -180,7 +180,7 @@ class MirrorDecoder(
         run: DecodeRun,
         csdBytes: ByteArray,
         watchdog: MirrorOutputWatchdog,
-        lastStalledCodec: String? = null
+        lastFailedCodec: String? = null
     ): MediaCodec? {
         val surface = run.surface
         val cfg = run.stream.video
@@ -199,22 +199,23 @@ class MirrorDecoder(
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         }.onFailure { logCodecFailure(generation, "enumerate", it) }.getOrNull() ?: return null
         val candidates = codecInfos.filter { info ->
-            !info.isEncoder && info.supportedTypes.any { it.equals(cfg.mimeType, ignoreCase = true) } &&
-                runCatching {
-                    info.getCapabilitiesForType(cfg.mimeType).videoCapabilities
-                        ?.isSizeSupported(cfg.width, cfg.height) == true
-                }.getOrDefault(false)
+            !info.isEncoder && info.supportedTypes.any { it.equals(cfg.mimeType, ignoreCase = true) }
         }
-        if (candidates.isEmpty()) {
+        val declared = candidates.filter { info ->
+            runCatching {
+                info.getCapabilitiesForType(cfg.mimeType).videoCapabilities
+                    ?.isSizeSupported(cfg.width, cfg.height) == true
+            }.getOrDefault(false)
+        }.mapTo(HashSet()) { it.name }
+        if (declared.isEmpty()) {
             Log.w(PLAYBACK_DIAGNOSTICS_TAG,
-                "route=mirror_decoder generation=$generation event=unsupported_dimensions " +
+                "route=mirror_decoder generation=$generation event=undeclared_dimensions " +
                     "mime=${cfg.mimeType} size=${cfg.width}x${cfg.height}")
-            return null
         }
         // A codec may advertise dimensions but still fail configure/start for this Surface.
-        // Try every compatible decoder, not just the first creatable codec.
+        // Some TVs also declare less than they decode, so the others are the last resort.
         for (candidate in candidates.sortedWith(
-            compareBy({ it.name == lastStalledCodec }, { !it.isHardwareAccelerated })
+            compareBy({ it.name == lastFailedCodec }, { it.name !in declared }, { !it.isHardwareAccelerated })
         )) {
             if (!surface.isValid || !run.running.get()) return null
             val codecName = candidate.name
@@ -299,7 +300,7 @@ class MirrorDecoder(
         val frameClock = MirrorFrameClock(audioClockOffsetNs, System::nanoTime)
         val generation = run.stream.generation
         var activeCodec = codec
-        var lastStalledCodec: String? = null
+        var lastFailedCodec: String? = null
         var lastRestartMs = SystemClock.elapsedRealtime()
         val outdated = HashSet<Long>()
         outputWatchdog.awaitFirstFrame()
@@ -315,7 +316,11 @@ class MirrorDecoder(
                 MediaCodec.CodecException.ERROR_RECLAIMED
             if (run.running.get()) Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                 "route=mirror_decoder generation=$generation event=await_keyframe reason=$operation")
-            if (operation == "render_stall") lastStalledCodec = runCatching { codecToRelease.name }.getOrNull()
+            // Some decoders start and then reject the first picture. Choosing the same one again would never show it.
+            val failedAtStart = run.firstFrame && !reclaimed && operation != "surface"
+            if (operation == "render_stall" || failedAtStart) {
+                lastFailedCodec = runCatching { codecToRelease.name }.getOrNull()
+            }
             releaseCodec(codecToRelease, reclaimed)
             activeCodec = null
             run.heldOutput = -1
@@ -426,7 +431,7 @@ class MirrorDecoder(
                 if (activeCodec == null) {
                     if (outputWatchdog.waitingForKeyFrame) continue
                     if (run.surface.isValid && run.running.get()) {
-                        val created = createAndConfigureCodec(run, configBytes, outputWatchdog, lastStalledCodec)
+                        val created = createAndConfigureCodec(run, configBytes, outputWatchdog, lastFailedCodec)
                         if (created != null) {
                             if (run.running.get()) {
                                 activeCodec = created
@@ -455,7 +460,7 @@ class MirrorDecoder(
                     if (!outputWatchdog.resumeAtKeyFrame()) continue
                     if (wasWaiting) Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                         "route=mirror_decoder generation=$generation event=retry_on_keyframe")
-                    val created = createAndConfigureCodec(run, csd, outputWatchdog, lastStalledCodec)
+                    val created = createAndConfigureCodec(run, csd, outputWatchdog, lastFailedCodec)
                     if (created != null) {
                         if (run.running.get()) {
                             activeCodec = created

@@ -4,9 +4,11 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 
 internal fun openAirPlayListener(port: Int): ServerSocket {
     val socket = ServerSocket()
@@ -18,6 +20,32 @@ internal fun openAirPlayListener(port: Int): ServerSocket {
         runCatching { socket.close() }
         throw error
     }
+}
+
+private const val ACCEPT_RETRY_MS = 250L
+
+/**
+ * Waits for the next connection. Returns null when the listener closed.
+ * Android can refuse one connection, for example while too many files are open. The TV would stay
+ * visible on the iPhone but never answer again if that ended the listener.
+ */
+internal fun ServerSocket.acceptNext(retryMs: Long = ACCEPT_RETRY_MS, onFailure: (IOException) -> Unit): Socket? {
+    while (!isClosed) {
+        try {
+            return accept()
+        } catch (timeout: SocketTimeoutException) {
+            throw timeout
+        } catch (error: IOException) {
+            if (isClosed) return null
+            onFailure(error)
+            try {
+                Thread.sleep(retryMs)
+            } catch (_: InterruptedException) {
+                return null
+            }
+        }
+    }
+    return null
 }
 
 // Linux values that OsConstants does not publish.

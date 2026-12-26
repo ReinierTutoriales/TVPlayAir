@@ -29,7 +29,7 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 
 Dependabot revisa cada semana Gradle y las acciones de CI (`.github/dependabot.yml`). El NDK, CMake y el SDK se revisan a mano.
 
-`targetSdk` sigue en 35: subirlo cambia los permisos de red local y de segundo plano, no la calidad ni la velocidad. Requiere una prueba propia en el TV.
+`targetSdk` sigue en 35: subirlo cambia los permisos de red local y de segundo plano, no la calidad ni la velocidad. Requiere una prueba propia en el TV. Google Play exige 34 a las apps de Android TV ([requisitos](https://developer.android.com/google/play/requirements/target-sdk)). El nivel 37 bloquea la red local sin un [permiso nuevo](https://developer.android.com/privacy-and-security/local-network-permission).
 
 ### Fallos recientes contrastados el 2026-12-26
 

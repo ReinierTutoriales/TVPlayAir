@@ -59,9 +59,9 @@ internal class MirrorStream(
             true
         }
 
-    /** The next picture without removing it, or null after [waitMs]. */
-    fun peek(waitMs: Long): Next? = synchronized(lock) {
-        if (!hasNext()) lock.wait(waitMs)
+    /** The next picture without removing it, or null after [waitMs]. An empty stream waits [emptyWaitMs]. */
+    fun peek(waitMs: Long, emptyWaitMs: Long = waitMs): Next? = synchronized(lock) {
+        if (!hasNext()) lock.wait(if (frames.isEmpty()) emptyWaitMs else waitMs)
         if (!hasNext()) return null
         val index = (position - firstPosition).toInt()
         val frame = frames[index]
@@ -91,6 +91,11 @@ internal class MirrorStream(
         bytes = 0
         firstPosition = position
         lock.notifyAll()
+    }
+
+    /** Frees the pictures of a connection that ended, unless a newer one already sent its own. */
+    fun release(generation: Int) = synchronized(lock) {
+        if (frames.lastOrNull()?.generation == generation) clear()
     }
 
     private fun hasNext() = position - firstPosition < frames.size

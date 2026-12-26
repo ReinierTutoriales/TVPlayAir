@@ -56,6 +56,7 @@ class AirPlayTimingAndEventServers(
         private const val TAG = "AirPlayTimingEvent"
         const val DEFAULT_EVENT_PORT = 7101
         private const val EVENT_SO_TIMEOUT_MS = 60_000
+        private const val READ_RETRY_MS = 250L
     }
 
     private val running = AtomicBoolean(false)
@@ -140,8 +141,10 @@ class AirPlayTimingAndEventServers(
             try {
                 udp.receive(packet)
             } catch (error: IOException) {
-                if (!udp.isClosed) Log.w(TAG, "Timing socket read failed", error)
-                break
+                if (udp.isClosed) break
+                Log.w(TAG, "Timing socket read failed", error)
+                if (runCatching { Thread.sleep(READ_RETRY_MS) }.isFailure) break
+                continue
             }
             val reply = AirPlayTimingPacket.buildResponse(rx, packet.length) ?: continue
             runCatching {
@@ -152,7 +155,7 @@ class AirPlayTimingAndEventServers(
 
     private fun runEventAcceptLoop(server: ServerSocket) {
         while (running.get() && !server.isClosed) {
-            val client = runCatching { server.accept() }.getOrNull() ?: break
+            val client = server.acceptNext { Log.w(TAG, "Unable to accept an event client", it) } ?: break
             val executor = eventExecutor
             if (executor == null || executor.isShutdown) {
                 runCatching { client.close() }

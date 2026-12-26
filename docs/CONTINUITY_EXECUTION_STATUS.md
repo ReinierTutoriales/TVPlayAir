@@ -369,3 +369,20 @@ Decisión de producto: volver a ofrecerla, con los cambios entre duplicación, v
 | Fin de la duplicación | Quedaba la última imagen | Inicio en unos 2 s |
 
 Política de cambios: manda lo último que la persona abre, un solo decodificador a la vez, y la última imagen se mantiene 1,5 s por si le sigue un vídeo.
+
+## Barrido general de estabilidad y consumo (2026-12-26)
+
+Revisión de todo el código contra los fallos publicados este mes en receptores de vídeo y audio. Validación en el TV: puertas 35 y 36 **pendientes**.
+
+| Situación | Antes | Ahora |
+|---|---|---|
+| Android rechaza una conexión, por ejemplo con demasiados archivos abiertos | El puerto dejaba de atender para siempre y el TV seguía visible en el iPhone | Reintenta cada 0,25 s mientras el puerto siga abierto (`acceptNext`) |
+| La conexión de música o de duplicación falla de forma inesperada | Podía cerrar el proceso receptor entero | Solo termina esa conexión |
+| Un decodificador arranca y rechaza la primera imagen de la duplicación | Se elegía otra vez el mismo | Se prueba antes otro, también por software |
+| Ningún decodificador declara el tamaño de la imagen | Pantalla negra | Se prueban todos como último recurso |
+| Receptor en reposo | Un hilo despertaba 50 veces por segundo, siempre | Unas 2,5 veces por segundo |
+| Memoria tras duplicar | Hasta 24 MB retenidos hasta la siguiente duplicación | Se libera al terminar |
+| Llega contenido con la pantalla apagada | Se abría la app sin encender la pantalla | La pantalla se enciende. Solo con un envío nuevo, no al cambiar de canción |
+| Volumen `NaN` | Pasaba al mezclador | Se ignora |
+
+`scripts/check_background_availability.sh` mide los despertares de cada hilo y el encendido de la pantalla. Los fallos de decodificador y de conexión rechazada no se han provocado en un TV real.
