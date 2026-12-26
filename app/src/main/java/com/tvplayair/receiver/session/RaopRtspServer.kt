@@ -148,9 +148,18 @@ internal class RaopRtspServer(
 
     private fun acceptLoop(socket: ServerSocket) {
         while (running.get() && !socket.isClosed) {
-            val client = runCatching { socket.accept() }.getOrNull() ?: break
+            val client = socket.acceptNext { Log.w(TAG, "Unable to accept an RTSP client", it) } ?: break
             try {
-                clientExecutor.execute { handleSession(client) }
+                clientExecutor.execute {
+                    try {
+                        handleSession(client)
+                    } catch (error: IOException) {
+                        Log.i(TAG, "RTSP connection ended (${error.javaClass.simpleName})")
+                    } catch (error: RuntimeException) {
+                        // One malformed request must not take down the whole :session process.
+                        Log.e(TAG, "RTSP connection failed", error)
+                    }
+                }
             } catch (_: RejectedExecutionException) {
                 Log.w(TAG, "Rejected RTSP client: connection pool saturated")
                 runCatching { client.close() }
@@ -564,7 +573,7 @@ internal class RaopRtspServer(
         for (line in bodyText.lineSequence()) {
             val idx = line.indexOf(':')
             if (idx > 0 && line.substring(0, idx).trim().equals("volume", ignoreCase = true)) {
-                line.substring(idx + 1).trim().toFloatOrNull()?.let { currentVolumeDb = it }
+                line.substring(idx + 1).trim().toFloatOrNull()?.takeUnless { it.isNaN() }?.let { currentVolumeDb = it }
             }
         }
         RtspMessageParser.parseVolumeLinear(bodyText)?.let { gain ->

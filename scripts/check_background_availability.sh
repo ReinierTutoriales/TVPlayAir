@@ -92,6 +92,20 @@ report $? "minimized: the receiver process did not restart"
 adb shell dumpsys activity processes "$package" | grep -E "isFrozen=true|frozen=true"
 [ $? -ne 0 ]
 report $? "minimized: no process of the app is frozen"
+# Each wake-up costs energy all day, because the receiver never closes.
+wakeups() {
+  adb shell "for task in /proc/$first_pid/task/*; do
+    echo \"\$(cat \$task/comm | tr ' ' _) \$(grep ^voluntary_ctxt_switches \$task/status | tr -dc 0-9)\"
+  done" 2> /dev/null | tr -d '\r' | awk '{ sum[$1] += $2 } END { for (name in sum) print name, sum[name] }' | sort
+}
+wakeups > wakeups-before.txt
+sleep 20
+wakeups > wakeups-after.txt
+echo "--- wake-ups per second of each receiver thread at rest"
+join wakeups-before.txt wakeups-after.txt | awk '{ printf "%.1f %s\n", ($3 - $2) / 20, $1 }' | sort -rn | head -8
+busiest=$(join wakeups-before.txt wakeups-after.txt | awk '{ rate = ($3 - $2) / 20; if (rate > top) top = rate } END { print int(top + 0.5) }')
+[ -s wakeups-after.txt ] && [ "$busiest" -le 10 ]
+report $? "minimized: no thread wakes up more than 10 times per second (${busiest:-?})"
 start_music 25
 [ "$(audio_starts)" -gt "$starts" ]
 report $? "minimized: music plays"
@@ -129,6 +143,20 @@ for stage in minimized closed; do
   report $? "$stage with access: music opens the app"
   wait "$music"
 done
+
+awake() { adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
+adb shell input keyevent KEYCODE_HOME
+sleep 12
+adb shell input keyevent KEYCODE_SLEEP
+sleep 5
+! awake
+report $? "asleep: the screen is off"
+start_music 12
+awake && app_on_screen
+report $? "asleep with access: music turns the screen on and opens the app"
+wait "$music"
+adb shell input keyevent KEYCODE_WAKEUP
+sleep 3
 
 adb shell input keyevent KEYCODE_HOME
 sleep 5

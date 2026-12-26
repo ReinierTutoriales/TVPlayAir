@@ -124,6 +124,8 @@ class AirPlayMirrorStreamReceiver(
         private const val MAX_CONFIG_BYTES = 64 * 1024
         // The sender can open the picture connection again when the size of its screen changes.
         private const val REOPEN_TIMEOUT_MS = 1_500
+        // Without mirroring nothing can be repeated, so the thread rests until a picture arrives.
+        private const val FEED_IDLE_MS = 400L
 
         internal fun createCtrCipher(key16: ByteArray, iv16: ByteArray): Cipher =
             Cipher.getInstance("AES/CTR/NoPadding").apply {
@@ -314,8 +316,9 @@ class AirPlayMirrorStreamReceiver(
             runCatching { it.join(500L) }
         }
         if (acceptThread?.isAlive != true) acceptThread = null
-        feedThread?.let { runCatching { it.join(500L) } }
-        feedThread = null
+        stream.clear()
+        feedThread?.let { runCatching { it.join(FEED_IDLE_MS * 2) } }
+        if (feedThread?.isAlive != true) feedThread = null
         stream.clear()
         synchronized(streamLock) {
             pendingSetup = null
@@ -344,7 +347,10 @@ class AirPlayMirrorStreamReceiver(
     private fun endReopenable(generation: Int) {
         val ended = synchronized(streamLock) {
             val waiting = reopenable?.takeIf { it.picture.generation == generation }
-            if (waiting != null) reopenable = null
+            if (waiting != null) {
+                reopenable = null
+                stream.release(generation)
+            }
             waiting != null
         }
         if (ended && running.get()) onStreamEnded(generation)
@@ -355,12 +361,12 @@ class AirPlayMirrorStreamReceiver(
             val waiting = synchronized(streamLock) { reopenable?.picture?.generation }
             val client = try {
                 socket.soTimeout = if (waiting != null) REOPEN_TIMEOUT_MS else 0
-                socket.accept()
+                socket.acceptNext { Log.w(TAG, "Unable to accept a mirror client", it) } ?: break
             } catch (_: SocketTimeoutException) {
                 waiting?.let(::endReopenable)
                 continue
             } catch (_: IOException) {
-                break
+                break // The listener closed before the wait.
             }
             val trace = ConnectionTrace()
             val setup = synchronized(streamLock) {
@@ -385,6 +391,10 @@ class AirPlayMirrorStreamReceiver(
                 trace.reason = "read_timeout"
             } catch (error: IOException) {
                 trace.reason = error.javaClass.simpleName
+            } catch (error: RuntimeException) {
+                // One malformed picture must not take down the whole :session process.
+                Log.e(TAG, "Mirror connection failed", error)
+                trace.reason = error.javaClass.simpleName
             } finally {
                 val (reason, ended) = synchronized(streamLock) {
                     val isCurrent = activeClient === client
@@ -401,6 +411,7 @@ class AirPlayMirrorStreamReceiver(
                         activeCloseReason = null
                         activeTrace = null
                     }
+                    if (!mayReopen) stream.release(picture.generation)
                     reason to (notify && !mayReopen)
                 }
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
@@ -525,11 +536,13 @@ class AirPlayMirrorStreamReceiver(
                 val available = stream.restart()
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=mirror_transport event=restart available=$available")
             }
-            val next = stream.peek(waitMs = 20L)
+            val next = stream.peek(waitMs = 20L, emptyWaitMs = FEED_IDLE_MS)
             if (next == null) {
                 loaded = null
                 continue
             }
+            // The decoder can ask for a restart while this waits. Answer it before sending more.
+            if (NativeSharedMemory.nativeVideoRestartRequests() != restarts) continue
             val frame = next.frame
             if (loaded !== frame) {
                 buffer.clear()

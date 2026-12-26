@@ -240,7 +240,7 @@ class AirPlayDirectHttpServer(
 
     private fun acceptLoop(socket: ServerSocket) {
         while (running.get() && !socket.isClosed) {
-            val client = runCatching { socket.accept() }.getOrNull() ?: break
+            val client = socket.acceptNext { Log.w(TAG, "Unable to accept an AirPlay client", it) } ?: break
             try {
                 clientExecutor.execute {
                     try {

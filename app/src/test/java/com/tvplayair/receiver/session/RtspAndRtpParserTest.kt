@@ -267,6 +267,7 @@ class RtspAndRtpParserTest {
         assertEquals(0f, RtspMessageParser.parseVolumeLinear("volume: -144.000000")!!, 0.0001f)
         assertEquals(1f, RtspMessageParser.parseVolumeLinear("volume: 0.000000")!!, 0.0001f)
         assertTrue(RtspMessageParser.parseVolumeLinear("volume: -6.000000")!! in 0.49f..0.51f)
+        assertEquals(null, RtspMessageParser.parseVolumeLinear("volume: NaN"))
     }
 
     @Test
