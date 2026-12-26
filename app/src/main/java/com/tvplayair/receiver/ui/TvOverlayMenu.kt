@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
@@ -158,8 +159,8 @@ private class SeekPreview(
 ) {
     val positionSec: Double get() = pendingSec ?: telemetry.positionSec
 
-    fun step(direction: Int) {
-        timelineSeekStep(telemetry, direction, pendingSec)?.let(onPending)
+    fun step(direction: Int, repeatCount: Int) {
+        timelineSeekStep(telemetry, direction, pendingSec, repeatCount)?.let(onPending)
     }
 
     fun seekTo(positionSec: Double) = onPending(positionSec)
@@ -304,7 +305,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
                 Key.DirectionRight -> 1
                 else -> return@onPreviewKeyEvent false
             }
-            if (event.type == KeyEventType.KeyDown) seek.step(direction)
+            if (event.type == KeyEventType.KeyDown) seek.step(direction, event.nativeKeyEvent.repeatCount)
             true
         }.onFocusChanged { focused = it.isFocused }.focusable()
     } else Modifier

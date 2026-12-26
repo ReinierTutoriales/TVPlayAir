@@ -140,10 +140,10 @@ private fun settingsGroups(
     onRequestBackgroundAccess: () -> Unit,
     onToggleAutoStartReceiver: () -> Unit,
     onAdjustAudioOffset: (Int) -> Unit
-): List<SettingsGroup> = listOf(
+): List<SettingsGroup> = listOfNotNull(
     SettingsGroup(
         R.string.settings_receiver,
-        listOfNotNull(
+        listOf(
             SettingsItem(
                 icon = R.drawable.ic_tv_tv,
                 title = R.string.settings_name,
@@ -157,7 +157,7 @@ private fun settingsGroups(
                 onClick = onToggleAutoStartReceiver
             ),
             SettingsItem(
-                icon = R.drawable.ic_tv_airplay,
+                icon = R.drawable.ic_tv_background,
                 title = R.string.settings_background,
                 detail = stringResource(
                     if (state.backgroundAccessGranted) R.string.settings_background_granted
@@ -182,21 +182,26 @@ private fun settingsGroups(
                 ),
                 onClick = onManageNotifications
             ),
-            // Both limits apply only to the stream that iOS encodes for mirroring.
-            if (SCREEN_MIRRORING_ENABLED) SettingsItem(
-                icon = R.drawable.ic_tv_airplay,
+        )
+    ),
+    // Both limits apply only to the stream that iOS encodes for mirroring.
+    if (SCREEN_MIRRORING_ENABLED) SettingsGroup(
+        R.string.settings_mirroring,
+        listOf(
+            SettingsItem(
+                icon = R.drawable.ic_tv_resolution,
                 title = R.string.settings_resolution,
                 detail = state.resolutionPreset.label,
                 onClick = onToggleResolution
-            ) else null,
-            if (SCREEN_MIRRORING_ENABLED) SettingsItem(
-                icon = R.drawable.ic_tv_airplay,
+            ),
+            SettingsItem(
+                icon = R.drawable.ic_tv_codec,
                 title = R.string.settings_codec,
                 detail = if (state.hevcEnabled) "HEVC" else "H.264",
                 onClick = onToggleHevc
-            ) else null
+            )
         )
-    ),
+    ) else null,
     SettingsGroup(
         R.string.settings_audio,
         listOf(

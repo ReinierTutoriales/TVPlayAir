@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">TVPlayAir</string>
     <string name="audio_airplay">Audio de AirPlay</string>
+    <string name="video_airplay">Vídeo de AirPlay</string>
     <string name="audio_previous">Pista anterior</string>
     <string name="audio_play_pause">Reproducir o pausar</string>
     <string name="audio_next">Pista siguiente</string>
@@ -28,6 +29,7 @@
     <string name="video_live">En directo</string>
     <string name="settings_title">Ajustes</string>
     <string name="settings_receiver">Receptor</string>
+    <string name="settings_mirroring">Duplicar pantalla</string>
     <string name="settings_audio">Audio</string>
     <string name="settings_name">Nombre en AirPlay</string>
     <string name="settings_auto_start">Iniciar con el televisor</string>
@@ -41,8 +43,8 @@
     <string name="exit_system">Lo cerró el sistema</string>
     <string name="receiver_background_settings_unavailable">El televisor no muestra el ajuste de ahorro de energía.</string>
     <string name="audio_control_unavailable">El dispositivo que envía no responde al control remoto. Cambia el contenido desde él.</string>
-    <string name="settings_resolution">Límite de resolución</string>
-    <string name="settings_codec">Códec anunciado</string>
+    <string name="settings_resolution">Resolución máxima</string>
+    <string name="settings_codec">Códec de vídeo</string>
     <string name="settings_offset">Desfase de audio</string>
     <string name="settings_offset_value">%1$d ms</string>
     <string name="settings_offset_help">Izquierda y derecha ajustan. Pulsa para volver a 0.</string>
