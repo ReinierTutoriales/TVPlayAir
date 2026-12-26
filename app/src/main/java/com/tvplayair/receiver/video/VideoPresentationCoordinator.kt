@@ -40,6 +40,12 @@ interface MirrorVideoEngine {
     fun start(): Boolean
     fun stopAndRelease()
 
+    /** Returns true if the decoder keeps following the phone. Otherwise it is released. */
+    fun continueWithoutSurface(): Boolean {
+        stopAndRelease()
+        return false
+    }
+
     /** Returns true if released now. Otherwise invokes the callback on the presentation thread. */
     fun stopBeforeDirect(onReleased: () -> Unit): Boolean {
         stopAndRelease()
@@ -106,6 +112,7 @@ class VideoPresentationCoordinator(
     var state: PresentationState = PresentationState.IDLE
         private set
     private var resumeMirrorAfterDirect = false
+    private var mirrorWithoutSurface = false
     private var directPlaybackId: Long? = null
     private class DirectHandoff(var video: DirectPlaybackStart) {
         var seekPositionSec: Double? = null
@@ -156,7 +163,8 @@ class VideoPresentationCoordinator(
         if (video.url.isBlank() || !video.airPlayPosition.isFinite()) return false
         val playbackId = video.playbackId
         val replacingDirect = hasDirectPlayback
-        if (isMirrorRequested() || mirrorAvailable) resumeMirrorAfterDirect = true
+        if (isMirrorRequested() || mirrorWithoutSurface || mirrorAvailable) resumeMirrorAfterDirect = true
+        mirrorWithoutSurface = false
         state = PresentationState.SWITCHING_TO_DIRECT
         directPlaybackId = playbackId
         directHandoff?.let { handoff ->
@@ -223,6 +231,7 @@ class VideoPresentationCoordinator(
 
     private fun startOnMirrorSurface(): Boolean {
         if (!surfaceController.hasMirrorSurface()) return true
+        mirrorWithoutSurface = false
         val started = mirrorEngine.start()
         if (!started) surfaceController.hideAllSurfaces()
         state = if (started) PresentationState.MIRROR_PREPARING else PresentationState.RECOVERING
@@ -245,7 +254,8 @@ class VideoPresentationCoordinator(
 
     fun onMirrorDisconnected() {
         resumeMirrorAfterDirect = false
-        if (!isMirrorRequested() && state != PresentationState.RECOVERING) return
+        if (!isMirrorRequested() && !mirrorWithoutSurface && state != PresentationState.RECOVERING) return
+        mirrorWithoutSurface = false
         mirrorEngine.stopAndRelease()
         surfaceController.hideAllSurfaces()
         state = PresentationState.IDLE
@@ -256,6 +266,7 @@ class VideoPresentationCoordinator(
         resumeMirrorAfterDirect = false
         directPlaybackId = null
         directEngine.stopAndClear()
+        mirrorWithoutSurface = false
         mirrorEngine.stopAndRelease()
         audioController.stop()
         audioController.setPausedForExternalPlayer(false)
@@ -308,7 +319,7 @@ class VideoPresentationCoordinator(
         if (isDirectSurface && hasDirectPlayback) {
             state = PresentationState.DIRECT_WITHOUT_SURFACE
         } else if (!isDirectSurface && isMirrorRequested()) {
-            mirrorEngine.stopAndRelease()
+            mirrorWithoutSurface = mirrorEngine.continueWithoutSurface()
             surfaceController.hideAllSurfaces()
             state = PresentationState.IDLE
         }

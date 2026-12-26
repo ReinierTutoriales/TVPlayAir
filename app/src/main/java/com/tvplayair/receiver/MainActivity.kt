@@ -481,8 +481,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             presentationCoordinator.state == PresentationState.IDLE
         ) {
             presentationCoordinator.startMirror()
-            syncPresentationState()
         }
+        syncPresentationState()
     }
 
     private fun reopenSessionConnection() {
@@ -1048,7 +1048,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             if (mirrorSurfaceTimeout == null) {
                 val timeout = Runnable {
                     mirrorSurfaceTimeout = null
-                    if (presentationCoordinator.state == PresentationState.SWITCHING_TO_MIRROR) {
+                    // Behind another app there is no surface. The mirroring waits for the screen.
+                    if (screenStarted && presentationCoordinator.state == PresentationState.SWITCHING_TO_MIRROR) {
                         finishMirrorPresentation()
                     }
                 }

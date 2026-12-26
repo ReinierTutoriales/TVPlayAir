@@ -1,5 +1,6 @@
 package com.tvplayair.receiver.video
 
+import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -14,8 +15,11 @@ import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.session.NativeSharedMemory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 data class MirrorVideoConfig(
     val mimeType: String = MediaFormat.MIMETYPE_VIDEO_AVC,
@@ -43,6 +47,7 @@ class MirrorDecoder(
         private const val INPUT_STALL_MS = 2_000L
         private const val RESTART_INTERVAL_MS = 5_000L
         private const val MIN_INPUT_BYTES = 1024 * 1024
+        private const val SURFACE_CHANGE_MS = 300L
 
         // A recreated Activity shares the same decoder slot and ring consumer.
         private val decoderExecutor = Executors.newSingleThreadExecutor { task ->
@@ -52,8 +57,19 @@ class MirrorDecoder(
     }
 
     private data class StreamConfig(val video: MirrorVideoConfig, val generation: Int, val csd: ByteArray)
-    private class DecodeRun(val stream: StreamConfig, val surface: Surface, val epoch: Long) {
+    private class SurfaceChange(val surface: Surface?) {
+        val done = CountDownLatch(1)
+    }
+    private class DecodeRun(val stream: StreamConfig, @Volatile var surface: Surface, val epoch: Long) {
         val running = AtomicBoolean(true)
+        val surfaceChange = AtomicReference<SurfaceChange?>()
+        var hidden = false // Main-thread confined.
+        @Volatile var firstFrame = true
+
+        // Decoder-thread confined. Without a screen, the newest picture waits in [heldOutput].
+        var placeholder: Pair<SurfaceTexture, Surface>? = null
+        var withoutScreen = false
+        var heldOutput = -1
     }
 
     private var requestedConfig = StreamConfig(MirrorVideoConfig(), 0, byteArrayOf())
@@ -76,12 +92,18 @@ class MirrorDecoder(
     }
 
     override fun start(): Boolean {
-        if (activeRun != null) return true
+        val current = activeRun?.takeIf { it.running.get() }
+        if (current != null && !current.hidden) return true
         val surface = surfaceProvider()
         if (surface == null || !surface.isValid) {
             Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                 "route=mirror_decoder generation=${requestedConfig.generation} event=surface_unavailable")
             return false
+        }
+        if (current != null) {
+            current.hidden = false
+            current.surfaceChange.set(SurfaceChange(surface))
+            return true
         }
 
         val run = DecodeRun(requestedConfig, surface, NativeSharedMemory.nativeVideoConsumerEpoch())
@@ -108,6 +130,11 @@ class MirrorDecoder(
             } finally {
                 run.running.set(false)
                 codec?.let { releaseCodec(it) }
+                run.surfaceChange.getAndSet(null)?.done?.countDown()
+                run.placeholder?.let { (texture, surface) ->
+                    surface.release()
+                    texture.release()
+                }
                 renderListenerHandler.post {
                     queuedDecoders--
                     if (activeRun === run) activeRun = null
@@ -120,6 +147,25 @@ class MirrorDecoder(
     override fun stopAndRelease() {
         activeRun?.running?.set(false)
         activeRun = null
+    }
+
+    /**
+     * The phone does not repeat its key frame. The decoder keeps following it without a screen,
+     * so the picture is there as soon as the screen returns.
+     */
+    override fun continueWithoutSurface(): Boolean {
+        val run = activeRun ?: return false
+        if (codec != null && run.running.get()) {
+            val change = SurfaceChange(null)
+            run.hidden = true
+            run.surfaceChange.set(change)
+            // The old surface disappears when this call returns.
+            if (runCatching { change.done.await(SURFACE_CHANGE_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false) &&
+                run.running.get()
+            ) return true
+        }
+        stopAndRelease()
+        return false
     }
 
     override fun stopBeforeDirect(onReleased: () -> Unit): Boolean {
@@ -195,12 +241,12 @@ class MirrorDecoder(
                 if (lowLatency) attemptFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 return runCatching {
                     instance.configure(attemptFormat, surface, null, 0)
-                    var firstFrame = true
+                    run.firstFrame = true
                     instance.setOnFrameRenderedListener({ activeCodec, _, _ ->
                         if (isVisibleRun(run) && codec === activeCodec) {
                             watchdog.onFrameRendered()
-                            if (firstFrame) {
-                                firstFrame = false
+                            if (run.firstFrame) {
+                                run.firstFrame = false
                                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                     "route=mirror_decoder generation=$generation event=first_frame codec=$codecName " +
                                         "elapsedMs=${SystemClock.elapsedRealtime() - startedMs}")
@@ -252,7 +298,6 @@ class MirrorDecoder(
         val bufferInfo = MediaCodec.BufferInfo()
         val frameClock = MirrorFrameClock(audioClockOffsetNs, System::nanoTime)
         val generation = run.stream.generation
-        val surface = run.surface
         var activeCodec = codec
         var lastStalledCodec: String? = null
         var lastRestartMs = SystemClock.elapsedRealtime()
@@ -273,6 +318,12 @@ class MirrorDecoder(
             if (operation == "render_stall") lastStalledCodec = runCatching { codecToRelease.name }.getOrNull()
             releaseCodec(codecToRelease, reclaimed)
             activeCodec = null
+            run.heldOutput = -1
+            if (run.withoutScreen) {
+                // Another app may need the decoder. This one starts again with the screen.
+                run.running.set(false)
+                return
+            }
             outdated.clear()
             outputWatchdog.beginRecovery()
             frameGate.resetGate()
@@ -282,12 +333,46 @@ class MirrorDecoder(
             }
         }
 
+        fun changeSurface(change: SurfaceChange) {
+            val surface = change.surface ?: (run.placeholder ?: SurfaceTexture(false).let { it to Surface(it) }
+                .also { run.placeholder = it }).second
+            run.surface = surface
+            run.withoutScreen = change.surface == null
+            val current = activeCodec ?: return
+            try {
+                current.setOutputSurface(surface)
+                if (run.withoutScreen) return
+                run.firstFrame = true
+                outputWatchdog.awaitFirstFrame()
+                val held = run.heldOutput
+                run.heldOutput = -1
+                if (held >= 0) {
+                    current.releaseOutputBuffer(held, true)
+                    outputWatchdog.onOutputReleased()
+                } else requestRestart()
+                Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+                    "route=mirror_decoder generation=$generation event=screen_returned held=${held >= 0}")
+            } catch (error: IllegalStateException) {
+                recover(current, "surface", error)
+            } catch (error: IllegalArgumentException) {
+                recover(current, "surface", IllegalStateException(error))
+            }
+        }
+
         while (run.running.get()) {
+            run.surfaceChange.getAndSet(null)?.let { change ->
+                try {
+                    changeSurface(change)
+                } finally {
+                    change.done.countDown()
+                }
+            }
             if (outputWatchdog.recoveryExpired()) {
                 Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=recovery_timeout")
                 activeCodec?.let { releaseCodec(it) }
                 activeCodec = null
+                run.heldOutput = -1
                 frameGate.resetGate()
                 outputWatchdog.parkUntilKeyFrame()
                 renderListenerHandler.post {
@@ -340,7 +425,7 @@ class MirrorDecoder(
                 val newCodecConfig = frameGate.onCodecConfig(configBytes)
                 if (activeCodec == null) {
                     if (outputWatchdog.waitingForKeyFrame) continue
-                    if (surface.isValid && run.running.get()) {
+                    if (run.surface.isValid && run.running.get()) {
                         val created = createAndConfigureCodec(run, configBytes, outputWatchdog, lastStalledCodec)
                         if (created != null) {
                             if (run.running.get()) {
@@ -365,7 +450,7 @@ class MirrorDecoder(
 
             if (activeCodec == null && (flags and MirrorFrameGate.FLAG_KEY_FRAME) != 0) {
                 val csd = frameGate.getCachedCodecConfig()
-                if (surface.isValid && csd != null && run.running.get()) {
+                if (run.surface.isValid && csd != null && run.running.get()) {
                     val wasWaiting = outputWatchdog.waitingForKeyFrame
                     if (!outputWatchdog.resumeAtKeyFrame()) continue
                     if (wasWaiting) Log.i(PLAYBACK_DIAGNOSTICS_TAG,
@@ -464,7 +549,7 @@ class MirrorDecoder(
                 newest = -1
                 if (outdated.remove(bufferInfo.presentationTimeUs)) {
                     finish(outIndex, show = false)
-                } else if (renderTime == null) {
+                } else if (renderTime == null || run.withoutScreen) {
                     newest = outIndex
                 } else {
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
@@ -495,7 +580,11 @@ class MirrorDecoder(
                 break
             }
         }
-        finish(newest, show = true)
+        if (!run.withoutScreen) finish(newest, show = true)
+        else if (newest >= 0) {
+            finish(run.heldOutput, show = false)
+            run.heldOutput = newest
+        }
     }
 
     private fun cropSize(format: MediaFormat, startKey: String, endKey: String, codedSize: Int): Int {

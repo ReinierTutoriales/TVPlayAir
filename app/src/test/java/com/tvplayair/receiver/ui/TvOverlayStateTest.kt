@@ -266,4 +266,13 @@ class TvOverlayStateTest {
         assertEquals("audio", held.withoutHold().screen)
         assertEquals("loading", held.withoutHold().withPresentation(PresentationState.SWITCHING_TO_DIRECT).screen)
     }
+
+    @Test
+    fun mirroringReplacesTheHeldPictureOfTheLastVideo() {
+        val mirroring = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withVideoHeld().withPresentation(PresentationState.IDLE)
+            .withPresentation(PresentationState.MIRROR_PREPARING)
+        assertNull(mirroring.hold)
+        assertEquals("video", mirroring.withPresentation(PresentationState.MIRROR_ACTIVE).screen)
+    }
 }

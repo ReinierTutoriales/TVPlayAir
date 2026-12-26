@@ -133,9 +133,13 @@ data class TvOverlayState(
                 state == PresentationState.MIRROR_RECOVERING ||
                 state == PresentationState.MIRROR_ACTIVE ||
                 state == PresentationState.DIRECT_ACTIVE && showStandby)
+        val enteringMirror = enteringVideo && state != PresentationState.SWITCHING_TO_DIRECT &&
+            state != PresentationState.DIRECT_ACTIVE
         return copy(
             visible = visible && !enteringVideo,
             presentationState = state,
+            // The new picture of the phone replaces what the last playback left on screen.
+            hold = hold.takeUnless { enteringMirror },
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
             directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE || hold == PlaybackHold.VIDEO },
             directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,

@@ -94,6 +94,7 @@ class AirPlayDirectHttpServer(
                         playbackEvents.openMirror { id ->
                             Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                 "route=direct id=$id event=handoff next=mirror generation=$generation")
+                            audioTakeover.onVideoEnded()
                             fcupRequests.reset()
                             latestTelemetry.set(idleTelemetry)
                         }

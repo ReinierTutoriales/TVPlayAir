@@ -107,6 +107,26 @@ class VideoPresentationCoordinatorTest {
     }
 
     @Test
+    fun mirroringWithoutSurfaceReturnsWithItsDecoderAndEndsWithThePhone() {
+        val events = mutableListOf<String>()
+        val mirror = FakeMirrorEngine(events).apply { continuesWithoutSurface = true }
+        val coordinator = VideoPresentationCoordinator(
+            mirror, FakeDirectEngine(events), FakeAudioController(events), FakeSurfaceController(events)
+        )
+        assertTrue(coordinator.startMirror())
+        events.clear()
+        coordinator.onSurfaceDestroyed(isDirectSurface = false)
+        assertEquals(PresentationState.IDLE, coordinator.state)
+        assertFalse("mirror.stopAndRelease" in events)
+
+        assertTrue(coordinator.startMirror())
+        assertEquals(PresentationState.MIRROR_PREPARING, coordinator.state)
+        coordinator.onSurfaceDestroyed(isDirectSurface = false)
+        coordinator.onMirrorDisconnected()
+        assertTrue("mirror.stopAndRelease" in events)
+    }
+
+    @Test
     fun senderStopDefersAudioAndTheNextVideoCancelsTheResumeBeforePreparing() {
         val events = mutableListOf<String>()
         val coordinator = VideoPresentationCoordinator(
@@ -257,6 +277,12 @@ class VideoPresentationCoordinatorTest {
 
         override fun stopAndRelease() {
             events += "mirror.stopAndRelease"
+        }
+
+        var continuesWithoutSurface = false
+        override fun continueWithoutSurface(): Boolean {
+            if (!continuesWithoutSurface) stopAndRelease()
+            return continuesWithoutSurface
         }
 
         override fun stopBeforeDirect(onReleased: () -> Unit): Boolean {

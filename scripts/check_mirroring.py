@@ -170,8 +170,10 @@ def main():
     session = {}
     phases = []
 
-    def mirror(name, action, within=4.0, hold=10.0, lag=0.6, sound=None, still=False):
-        """After [within] seconds the picture must be whole, follow the phone and stay at most [lag] behind."""
+    def mirror(name, action, within=4.0, hold=10.0, lag=1.0, sound=None, still=False):
+        """After [within] seconds the picture must be whole, follow the phone and stay at most [lag] behind.
+
+        The delay includes the screen recorder of the emulator."""
         def recorded():
             action()
             session["mirror"].blocked = 0.0
@@ -248,6 +250,7 @@ def main():
         else:
             mirror("mirroring starts with sound", start(wide, sound=True), sound="phone", hold=14)
             mirror("the phone turns with sound", show(upright), sound="phone")
+            mirror("the TV shows its home screen while the phone sounds", home_and_back, within=12, sound="phone", hold=18)
 
             def film_opens():
                 session["mirror"].stop_picture()
