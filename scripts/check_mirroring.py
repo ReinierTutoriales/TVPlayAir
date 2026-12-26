@@ -87,19 +87,24 @@ class MirrorTv(Tv):
 
     def __init__(self, *arguments):
         self.numbers = []
+        self.copies = []
         super().__init__(*arguments)
 
     def _watch(self):
         while self.recording:
-            began = time.monotonic()
-            raw = adb("exec-out", "screencap")
-            ended = time.monotonic()
+            capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL)
+            head = capture.stdout.read(16)
+            # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
+            at = time.monotonic()
+            raw = head + capture.stdout.read()
+            capture.wait()
+            self.copies.append(time.monotonic() - at)
             if len(raw) < 16:
                 continue
             width, height = np.frombuffer(raw, "<u4", 2)
             frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
             frame = frame.reshape(height, width, 4)
-            at = (began + ended) / 2
             name, number = self._mirror(frame[:, :, :3])
             if not name:
                 x, y = int(width * 0.12), int(height * 0.6)
@@ -173,7 +178,7 @@ def main():
     def mirror(name, action, within=4.0, hold=10.0, lag=1.0, sound=None, still=False):
         """After [within] seconds the picture must be whole, follow the phone and stay at most [lag] behind.
 
-        The delay includes the screen recorder of the emulator."""
+        The delay includes the time that the emulator needs to take a screenshot."""
         def recorded():
             action()
             session["mirror"].blocked = 0.0
@@ -287,6 +292,7 @@ def main():
         (options.out / "logcat.txt").write_bytes(adb("logcat", "-d", "-v", "time"))
 
     print("--- how the TV follows the phone")
+    print(f"Copying a screenshot took {np.median(tv.copies):.2f}s, at most {max(tv.copies):.2f}s")
     for name, began, start_at, end_at, shown, lag, still_picture, blocked, error in phases:
         samples = [sample for sample in tv.numbers if start_at <= sample[0] < end_at]
         whole = [(at, at - shown[number], number) for at, state, number in samples if number in shown]
