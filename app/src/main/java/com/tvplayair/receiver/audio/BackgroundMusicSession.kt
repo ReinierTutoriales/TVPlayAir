@@ -46,7 +46,7 @@ internal class BackgroundMusicSession(
                 .putString(
                     MediaMetadata.METADATA_KEY_TITLE, track?.title ?: context.getString(R.string.audio_airplay)
                 )
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist ?: "AirPlay")
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, track?.album)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, progress?.durationMs ?: -1L)
                 .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)

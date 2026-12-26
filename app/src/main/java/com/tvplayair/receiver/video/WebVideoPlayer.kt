@@ -432,7 +432,8 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
                 val state = super.getState()
                 val metadata = state.currentMetadata
                 if (!metadata.title.isNullOrBlank() || !metadata.displayTitle.isNullOrBlank()) return state
-                val named = metadata.buildUpon().setTitle(appContext.getString(R.string.video_airplay)).build()
+                val named = metadata.buildUpon().setTitle(appContext.getString(R.string.video_airplay))
+                    .setArtist(metadata.artist ?: "AirPlay").build()
                 return state.buildUpon().setPlaylist(state.timeline, state.currentTracks, named).build()
             }
 

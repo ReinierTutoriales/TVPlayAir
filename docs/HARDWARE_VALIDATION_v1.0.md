@@ -51,3 +51,7 @@ Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 
 | **34. Mirroring on weak Wi-Fi** | Walk away from the router until the picture stops, then return: it recovers by itself without broken blocks | `PENDING` | |
 | **35. Screen off** | With permission to open over other apps, turn the TV off with the remote and send music, then a video: the screen turns on. Turn it off during music: the next song does not turn it on | `PENDING` | |
 | **36. Long rest** | Leave the TV idle for a day with the app closed: the iPhone still finds it and it plays at once | `PENDING` | |
+| **37. Opened from the app page** | Settings → Receiver notifications → Open on the TV page of the app, then Back: new music, videos and mirroring still appear | `PENDING` | |
+| **38. Leave mirroring** | Back during mirroring shows the home screen at once, and the iPhone shows that mirroring ended | `PENDING` | |
+| **39. Music behind other apps** | Press Home during music: the TV shows its title, and play, pause and next on the remote control change it on the iPhone | `PENDING` | |
+| **40. Timeline steps** | One press on the timeline moves 10 seconds, and a held key crosses a film | `PENDING` | |

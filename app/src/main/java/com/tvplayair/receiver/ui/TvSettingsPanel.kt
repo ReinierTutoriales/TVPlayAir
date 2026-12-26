@@ -255,7 +255,7 @@ private fun SettingsRow(item: SettingsItem, first: Boolean, last: Boolean, modif
     ListItem(
         selected = false,
         onClick = item.onClick,
-        headlineContent = { Text(stringResource(item.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(stringResource(item.title), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
             val direction = when (event.key) {
                 Key.DirectionLeft -> -1

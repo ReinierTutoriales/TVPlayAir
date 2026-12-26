@@ -386,3 +386,18 @@ Revisión de todo el código contra los fallos publicados este mes en receptores
 | Volumen `NaN` | Pasaba al mezclador | Se ignora |
 
 `scripts/check_background_availability.sh` mide los despertares de cada hilo y el encendido de la pantalla. Los fallos de decodificador y de conexión rechazada no se han provocado en un TV real.
+
+## Auditoría usando la app (2026-12-26)
+
+`scripts/walk_app.py` usa la app en el emulador como una persona: primer arranque, ajustes, música, vídeo, duplicación, pulsaciones al azar, salir y volver. Guarda una captura de cada momento y mide procesador, memoria y espera del sonido. Validación en el TV: puertas 37 a 40 **pendientes**.
+
+| Situación | Antes | Ahora |
+|---|---|---|
+| Ajustes → Notificaciones → «Abrir» en la ficha de la app | Quedaban dos copias de la pantalla. La visible no recibía más música ni duplicación hasta reiniciar la app | Hay una sola pantalla (`singleTask`) |
+| Atrás durante la duplicación | Se veía «Audio de AirPlay» unos segundos | Inicio directamente |
+| Izquierda y derecha en la barra del vídeo | 1 % por pulsación: 0,9 s en un clip de 90 s y 72 s en una película de 2 h | 10 s, o el 5 % si el vídeo es corto. Mantener la tecla acelera |
+| Inicio del televisor con un vídeo minimizado | «Unknown» | «Vídeo de AirPlay» si la app del móvil no envía título |
+| Inicio del televisor con música minimizada | No aparecía, y las teclas multimedia no llegaban al móvil | Tarjeta con título, artista y carátula. Las teclas llegan al móvil |
+| Ajustes | Cuatro filas con el mismo icono | Iconos propios y un apartado «Duplicar pantalla» |
+
+`scripts/check_app_switching.py` y `scripts/check_mirroring.py` repiten los dos primeros fallos en cada cambio.

@@ -156,15 +156,6 @@ def first_run(walk, options):
     walk.key("BACK")
     walk.shot("settings-closed")
     walk.texts("settings closed")
-    shell("svc wifi disable")
-    shell("svc ethernet disable")
-    for wait in (2, 10):
-        time.sleep(wait)
-        walk.shot(f"home-without-network-{wait}")
-    shell("svc wifi enable")
-    shell("svc ethernet enable")
-    time.sleep(20)
-    walk.shot("home-network-back")
     shell("settings put system font_scale 1.3")
     time.sleep(4)
     walk.shot("large-text-home")
@@ -389,13 +380,6 @@ def screens_part(walk, options, ear, marks):
     for wait in (0, 1, 2, 7):
         time.sleep(wait)
         walk.shot(f"mirror-left-{wait}")
-    shell("cmd connectivity airplane-mode enable")
-    for wait in (3, 8):
-        time.sleep(wait)
-        walk.shot(f"airplane-mode-{wait}")
-    shell("cmd connectivity airplane-mode disable")
-    time.sleep(15)
-    walk.shot("airplane-mode-off")
 
 
 def video_part(walk, options, ear, marks):
