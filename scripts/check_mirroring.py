@@ -240,11 +240,11 @@ def main():
             mirror("the Wi-Fi fails for 2 s", wifi_fails, within=8, hold=14)
             mirror("the TV is busy for 3 s", tv_is_busy(3), within=10, hold=16)
             mirror("the TV shows its home screen for 5 s", home_and_back, within=12, hold=18)
-            end("mirroring ends")
+            end("mirroring ends", sound=None)
             mirror("mirroring starts again", start(wide))
             mirror("the phone opens the picture connection again",
                    lambda: (session["mirror"].reconnect(), session["mirror"].show(upright)), within=5)
-            end("the phone disappears", teardown=False, within=9)
+            end("the phone disappears", teardown=False, sound=None, within=9)
         else:
             mirror("mirroring starts with sound", start(wide, sound=True), sound="phone", hold=14)
             mirror("the phone turns with sound", show(upright), sound="phone")

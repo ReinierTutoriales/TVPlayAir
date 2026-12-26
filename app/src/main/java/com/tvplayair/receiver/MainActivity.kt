@@ -476,6 +476,13 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         screenStarted = true
         sessionConnection.setProjectionVisible(true)
         if (directPlaybackId != 0L) publishDirectPlayback()
+        // Leaving the screen hid the mirror surface. The phone kept sending its picture.
+        if (mirrorRequested && sharedMemoryReady && !awaitingDirectSnapshot &&
+            presentationCoordinator.state == PresentationState.IDLE
+        ) {
+            presentationCoordinator.startMirror()
+            syncPresentationState()
+        }
     }
 
     private fun reopenSessionConnection() {
