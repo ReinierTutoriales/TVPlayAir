@@ -15,6 +15,8 @@ import android.os.Looper
 import android.util.Log
 import com.tvplayair.receiver.MainActivity
 import com.tvplayair.receiver.R
+import com.tvplayair.receiver.control.DacpCommand
+import com.tvplayair.receiver.session.RaopNowPlaying
 import com.tvplayair.receiver.session.SessionConnection
 import com.tvplayair.receiver.session.SessionEventListener
 
@@ -30,6 +32,7 @@ class AudioContinuityService : Service() {
     private var inForeground = false
     private val binder = Binder()
     private val handler = Handler(Looper.getMainLooper())
+    private var musicSession: BackgroundMusicSession? = null
 
     private val listener = object : SessionEventListener {
         override fun onSharedMemoryReady(generationId: Int, activeDirectPlaybackId: Long) {
@@ -64,10 +67,26 @@ class AudioContinuityService : Service() {
             stopSelf()
         }
 
+        override fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int) {
+            if (!ownsCurrentHandoff() || audioGeneration == null) return
+            val session = musicSession ?: BackgroundMusicSession(applicationContext, openScreen(), ::sendCommand)
+                .also { musicSession = it }
+            session.show(metadata)
+        }
+
         override fun onSharedMemoryDetached() {
             if (!ownsHandoff) return
             consumer?.stop()
         }
+    }
+
+    private fun sendCommand(command: DacpCommand) {
+        if (ownsCurrentHandoff()) connection?.sendDacpCommand(audioGeneration ?: return, command.wirePath)
+    }
+
+    private fun releaseMusicSession() {
+        musicSession?.release()
+        musicSession = null
     }
 
     private fun ownsCurrentHandoff(): Boolean =
@@ -132,20 +151,21 @@ class AudioContinuityService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(channelId, getString(R.string.audio_airplay), NotificationManager.IMPORTANCE_LOW)
         )
-        val launch = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val notification = Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_receiver_notification)
             .setContentTitle("TVPlayAir")
             .setContentText(getString(R.string.audio_airplay))
-            .setContentIntent(launch)
+            .setContentIntent(openScreen())
             .setOngoing(true)
             .build()
         startForeground(1002, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         inForeground = true
     }
+
+    private fun openScreen(): PendingIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     override fun onBind(intent: Intent?): IBinder = binder
 
@@ -157,6 +177,7 @@ class AudioContinuityService : Service() {
 
     private fun endHandoff() {
         ownsHandoff = false
+        releaseMusicSession()
         // Activity reclaim removes ownership first; otherwise tear down resources.
         // A reclaimed or superseded handoff belongs to the Activity/new service.
         if (ownedHandoffId != 0L && ownedHandoffId == handoffId) {
@@ -219,6 +240,7 @@ class AudioContinuityService : Service() {
             val audio = consumer ?: return null
             handoffId++
             running?.ownsHandoff = false
+            running?.releaseMusicSession()
             // Before startForeground(), leave the stop to the pending onStartCommand().
             running?.takeIf { it.inForeground }?.run {
                 leaveForeground()

@@ -26,7 +26,7 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="colorMode|density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:turnScreenOn="true"
             android:exported="true">
             <intent-filter>

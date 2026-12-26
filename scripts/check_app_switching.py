@@ -448,6 +448,19 @@ def main():
             check.step(f"fast change {number + 1} to music C", music(music_c), None, None, hold=1.5)
         check.step("the last fast change wins", music(music_b), "B", "B", hold=10)
 
+        # Settings, its row for the notifications, and "Open" on the page that the TV shows for the app.
+        shell("input keyevent KEYCODE_MENU")
+        time.sleep(1)
+        for key in ["KEYCODE_DPAD_DOWN"] * 4 + ["KEYCODE_DPAD_CENTER"]:
+            shell(f"input keyevent {key}")
+            time.sleep(0.5)
+        time.sleep(3)
+        shell("input keyevent KEYCODE_DPAD_CENTER")
+        time.sleep(3)
+        shell("input keyevent KEYCODE_BACK")
+        shell(f"am start -W -n {PACKAGE}/.MainActivity")
+        check.step("music A plays after opening the app from its own page", music(music_a), "A", "A", within=6)
+
         shell("input keyevent KEYCODE_HOME")
         time.sleep(3)
         check.step("video V opens the minimized app", video(video_v), "V", "V", within=7, hold=10)

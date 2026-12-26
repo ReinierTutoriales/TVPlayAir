@@ -181,6 +181,9 @@ data class TvOverlayState(
         pendingNowPlaying = null
     )
 
+    /** The person left the mirroring. The sound of the phone ends with it and is not a song to show. */
+    fun withMirrorLeft(): TvOverlayState = withAudioStreamStopped().copy(hold = null)
+
     fun withoutHold(): TvOverlayState = if (hold == null) this else copy(
         hold = null,
         nowPlaying = nowPlaying.takeIf { audioProjectionActive },

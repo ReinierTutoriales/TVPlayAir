@@ -62,9 +62,17 @@ interface DirectVideoEngine {
     fun currentTelemetry(): DirectPlaybackTelemetry
 }
 
+private const val SEEK_STEP_SEC = 10.0
+private const val SEEK_REPEATS_BEFORE_FASTER = 5
+
+/** One press moves 10 seconds, or less in a short video. A held key speeds up to cross a film. */
 internal fun timelineSeekStep(
-    telemetry: DirectPlaybackTelemetry, direction: Int, pendingSec: Double? = null
-): Double? = seekTarget(telemetry, pendingSec, direction * telemetry.durationSec / 100.0)
+    telemetry: DirectPlaybackTelemetry, direction: Int, pendingSec: Double? = null, repeatCount: Int = 0
+): Double? {
+    val press = minOf(SEEK_STEP_SEC, telemetry.durationSec / 20.0)
+    val held = maxOf(press, telemetry.durationSec / 100.0)
+    return seekTarget(telemetry, pendingSec, direction * if (repeatCount < SEEK_REPEATS_BEFORE_FASTER) press else held)
+}
 
 /** Next seek target. Presses add up from [pendingSec] until the player applies them. */
 internal fun seekTarget(telemetry: DirectPlaybackTelemetry, pendingSec: Double?, deltaSec: Double): Double? {

@@ -134,6 +134,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                     presentationCoordinator.state == PresentationState.MIRROR_WAITING_KEYFRAME -> {
                     // The phone must also know that its screen is no longer on the TV.
                     sessionConnection.stopMirroring()
+                    audioConsumer.stop()
+                    overlayState = overlayState.withMirrorLeft()
                     finishMirrorPresentation()
                 }
             }

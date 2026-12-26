@@ -12,12 +12,18 @@ class VideoPresentationCoordinatorTest {
     fun timelineUsesTheAvailableWindowAndRespectsItsBoundaries() {
         val video = DirectPlaybackTelemetry(600.0, 598.0, 1f, true, false, canSeek = true)
         assertEquals(600.0, timelineSeekStep(video, 1))
-        assertEquals(592.0, timelineSeekStep(video, -1))
+        assertEquals(588.0, timelineSeekStep(video, -1))
         assertEquals(0.0, timelineSeekStep(video.copy(positionSec = 2.0), -1))
         // Held keys add up while the player still reports the old position.
         assertEquals(600.0, timelineSeekStep(video, 1, pendingSec = 599.0))
         assertEquals(20.0, seekTarget(video, pendingSec = 10.0, deltaSec = 10.0))
         assertNull(timelineSeekStep(video.copy(canSeek = false), 1))
+        // A press is precise in a film, and a held key still crosses it.
+        val film = video.copy(durationSec = 7_200.0, positionSec = 100.0)
+        assertEquals(110.0, timelineSeekStep(film, 1))
+        assertEquals(172.0, timelineSeekStep(film, 1, repeatCount = 5))
+        val clip = video.copy(durationSec = 60.0, positionSec = 30.0)
+        assertEquals(33.0, timelineSeekStep(clip, 1))
         assertNull(timelineSeekStep(video.copy(durationSec = Double.NaN), 1))
     }
 

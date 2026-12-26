@@ -12,6 +12,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -32,6 +33,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.session.MediaSession
+import com.tvplayair.receiver.R
 import com.tvplayair.receiver.diagnostics.DirectPlaybackDiagnostics
 import com.tvplayair.receiver.diagnostics.FCUP_REQUEST_HEADER
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
@@ -425,6 +427,16 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
 
     private fun createSystemPlayer(exo: ExoPlayer): Player =
         object : ForwardingSimpleBasePlayer(exo) {
+            // Most apps send no title. The home screen of the TV would call the video "Unknown".
+            override fun getState(): SimpleBasePlayer.State {
+                val state = super.getState()
+                val metadata = state.currentMetadata
+                if (!metadata.title.isNullOrBlank() || !metadata.displayTitle.isNullOrBlank()) return state
+                val named = metadata.buildUpon().setTitle(appContext.getString(R.string.video_airplay))
+                    .setArtist(metadata.artist ?: "AirPlay").build()
+                return state.buildUpon().setPlaylist(state.timeline, state.currentTracks, named).build()
+            }
+
             override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
                 val id = playbackId
                 if (id != null && mediaSession != null) viewCallbacks?.onSystemPlaybackIntent(id, playWhenReady)

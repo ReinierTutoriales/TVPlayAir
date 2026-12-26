@@ -57,6 +57,17 @@ class TvOverlayStateTest {
     }
 
     @Test
+    fun leavingTheMirroringShowsTheHomeScreenAndNotItsSound() {
+        val left = TvOverlayState(audioGeneration = 1, audioControlsAvailable = true)
+            .withPresentation(PresentationState.MIRROR_ACTIVE)
+            .withMirrorLeft()
+            .withPresentation(PresentationState.IDLE)
+        assertTrue(left.showHome)
+        assertFalse(left.showingAudio)
+        assertTrue(left.withAudioStreamStarted(2).showingAudio)
+    }
+
+    @Test
     fun visualAutoOpenIsOptInAndDoesNotChangeTransportPresentation() {
         val initial = TvOverlayState()
         assertFalse(initial.autoOpenVisual)
