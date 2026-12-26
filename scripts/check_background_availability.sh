@@ -139,6 +139,27 @@ check_receiver "after a crash in the background" 120
 [ -n "$(session_pid)" ] && [ "$(session_pid)" != "$old_pid" ]
 report $? "after a crash in the background: Android started a new process"
 
+# A router can give many IPv6 addresses. Since Android 14 they all go in each mDNS answer.
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 34 ]; then
+  adb root > /dev/null
+  adb wait-for-device
+  forward
+  link=$(adb shell ip route get 10.0.2.2 | grep -oE "dev [a-z0-9]+" | cut -d' ' -f2)
+  adb shell am force-stop "$package"
+  for number in $(seq 14); do
+    adb shell ip -6 addr add "fd00:a11:7:$number::20/64" dev "$link"
+  done
+  sleep 3
+  confirmed() { adb logcat -d -s MdnsAdvertiser | grep -c "Confirmed $1._tcp"; }
+  airplay=$(confirmed _airplay)
+  raop=$(confirmed _raop)
+  adb shell am start -W -n "$package/.MainActivity" > /dev/null
+  sleep 40
+  [ "$(confirmed _airplay)" -gt "$airplay" ] && [ "$(confirmed _raop)" -gt "$raop" ]
+  report $? "with 14 more IPv6 addresses on $link: the TV sees both of its services"
+  adb logcat -d | grep -iE "mdns.*(error|exception|overflow)" | sort -u -k5 | tail -5
+fi
+
 echo "--- mDNS"
 adb shell dumpsys servicediscovery 2> /dev/null | grep -iE "airplay|raop" | tail -20
 echo "--- log"

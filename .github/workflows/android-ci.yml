@@ -68,7 +68,7 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6.4.1
+        uses: gradle/actions/setup-gradle@v6.5.0
       - name: Verify Android dependencies, JVM tests, lint, native build and debug APK
         run: ./gradlew --no-daemon :app:checkDebugAarMetadata :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug
       - name: Report lint errors on failure
@@ -79,7 +79,7 @@ jobs:
             sed -n '/Error: /p' "$report"
           fi
       - name: Upload debug APK
-        uses: actions/upload-artifact@v7.0.0
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: tvplayair-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -102,7 +102,7 @@ jobs:
         with:
           packages: ""
       - name: Download the APK
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           name: tvplayair-debug-apk
       - name: Start an Android TV emulator
@@ -127,7 +127,7 @@ jobs:
         run: bash scripts/check_background_availability.sh app-debug.apk
       - name: Upload the music screens
         if: always()
-        uses: actions/upload-artifact@v7.0.0
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: music-screens-api-${{ matrix.api }}
           path: "*.png"
@@ -145,7 +145,7 @@ jobs:
         with:
           packages: ""
       - name: Download the APK
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           name: tvplayair-debug-apk
       - name: Start an Android TV emulator that records its sound
@@ -172,7 +172,7 @@ jobs:
         run: /usr/bin/python3 scripts/check_app_switching.py app-debug.apk out --sound tv.wav --idle 45
       - name: Upload the log
         if: always()
-        uses: actions/upload-artifact@v7.0.0
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: app-switching-log
           path: |
@@ -196,7 +196,7 @@ jobs:
         with:
           packages: ""
       - name: Download the APK
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           name: tvplayair-debug-apk
       - name: Start an Android TV emulator that records its sound
@@ -223,7 +223,7 @@ jobs:
         run: /usr/bin/python3 scripts/check_faults.py app-debug.apk out --sound tv.wav --part ${{ matrix.part }}
       - name: Upload the log
         if: always()
-        uses: actions/upload-artifact@v7.0.0
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fault-recovery-log-${{ matrix.part }}
           path: |
@@ -247,7 +247,7 @@ jobs:
         with:
           packages: ""
       - name: Download the APK
-        uses: actions/download-artifact@v7.0.0
+        uses: actions/download-artifact@v8.0.2
         with:
           name: tvplayair-debug-apk
       - name: Start an Android TV emulator that records its sound
@@ -274,7 +274,7 @@ jobs:
         run: /usr/bin/python3 scripts/check_mirroring.py app-debug.apk out --sound tv.wav --part ${{ matrix.part }}
       - name: Upload the log
         if: always()
-        uses: actions/upload-artifact@v7.0.0
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: screen-mirroring-log-${{ matrix.part }}
           path: |
