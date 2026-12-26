@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Uses the app on an Android TV emulator as a person does, and saves a picture and measures of each moment.
 
-Usage: walk_app.py app.apk output-directory --sound tv.wav --part first|music|video|mirror
+Usage: walk_app.py app.apk output-directory --sound tv.wav --part first|music|video|mirror|screens
 Start the emulator as check_app_switching.py describes. This looks for problems: it shows, it does not judge.
 """
 import argparse
@@ -336,6 +336,64 @@ def music_part(walk, options, ear, marks):
     time.sleep(4)
 
 
+def screens_part(walk, options, ear, marks):
+    """The ways out of the app and back to it."""
+    from check_mirroring import encode
+    phone, songs, _ = options.ready
+    RemoteControl(phone.identity()["DACP-ID"])
+
+    def copies():
+        lines = shell("dumpsys activity activities")
+        print("     copies of the screen:", len(set(re.findall(rf"Hist +#\d+: (ActivityRecord\S+ u0 {PACKAGE}\S+)", lines))),
+              flush=True)
+
+    music = Music(phone)
+    music.play(songs[0])
+    time.sleep(4)
+    walk.key("MENU")
+    time.sleep(1)
+    walk.key(*["DPAD_DOWN"] * 4)
+    walk.key("DPAD_CENTER")
+    time.sleep(4)
+    walk.shot("app-page-of-the-tv")
+    walk.key("DPAD_CENTER")
+    time.sleep(5)
+    walk.shot("opened-from-the-app-page")
+    copies()
+    walk.key("BACK")
+    time.sleep(2)
+    shell(START)
+    time.sleep(3)
+    copies()
+    marks.append(("song after the app page", time.monotonic(), "white"))
+    music.play(songs[1])
+    time.sleep(4)
+    walk.shot("song-after-the-app-page")
+    walk.texts("song after the app page")
+    music.end()
+    time.sleep(10)
+    walk.key("BACK")
+    shell(START)
+    time.sleep(3)
+    mirror = Mirror(phone, True)
+    mirror.show(encode(1920, 1080, "green", 30, 40))
+    mirror.sound.tone(440)
+    time.sleep(5)
+    walk.shot("mirror")
+    print("--- BACK while mirroring at", shell("date +%T").strip(), flush=True)
+    walk.key("BACK", pause=0.4)
+    for wait in (0, 1, 2, 7):
+        time.sleep(wait)
+        walk.shot(f"mirror-left-{wait}")
+    shell("cmd connectivity airplane-mode enable")
+    for wait in (3, 8):
+        time.sleep(wait)
+        walk.shot(f"airplane-mode-{wait}")
+    shell("cmd connectivity airplane-mode disable")
+    time.sleep(15)
+    walk.shot("airplane-mode-off")
+
+
 def video_part(walk, options, ear, marks):
     phone, songs, films = options.ready
     RemoteControl(phone.identity()["DACP-ID"])
@@ -484,7 +542,7 @@ def main():
     parser.add_argument("apk")
     parser.add_argument("out", type=Path)
     parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
-    parser.add_argument("--part", choices=("first", "music", "video", "mirror"), required=True)
+    parser.add_argument("--part", choices=("first", "music", "video", "mirror", "screens"), required=True)
     options = parser.parse_args()
     walk = Walk(options.out)
     ear = None
@@ -496,7 +554,7 @@ def main():
             options.ready = prepare(options)
             tones = {440: "warm", 880: "white", 1320: "wide", 660: "film"}
             ear = Ear([App(name, hz, "") for hz, name in tones.items()], options.sound)
-            {"music": music_part, "video": video_part, "mirror": mirror_part}[options.part](walk, options, ear, marks)
+            {"music": music_part, "video": video_part, "mirror": mirror_part, "screens": screens_part}[options.part](walk, options, ear, marks)
     except Exception as error:  # Everything seen so far is still useful.
         import traceback
         traceback.print_exc()
@@ -518,7 +576,7 @@ def main():
                 r"FATAL|ANR in|has died.*tvplayair|tvplayair.*has died|Skipped \d+ frames|TVPlayAirDiag", line):
             text = re.sub(r"\d+", "#", line[19:])
             seen[text] = seen.get(text, 0) + 1
-            if seen[text] <= 2:
+            if seen[text] <= 2 or "TVPlayAirDiag" in line:
                 print(line[:260])
 
 

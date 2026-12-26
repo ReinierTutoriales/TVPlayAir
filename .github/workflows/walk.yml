@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [first, music, video, mirror]
+        part: [first, music, video, mirror, screens]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: android-actions/setup-android@v4.0.4
@@ -56,6 +56,8 @@ jobs:
         run: |
           rm -f out/sheet-*
           (cd out && ls [0-9]*.png | nl)
-          ffmpeg -loglevel error -framerate 1 -pattern_type glob -i 'out/[0-9]*.png' \
-            -vf "scale=800:450,tile=2x3:padding=6:color=red" -fps_mode passthrough -q:v 6 out/sheet-%02d.jpg
+          mkdir small
+          for picture in out/[0-9]*.png; do ffmpeg -loglevel error -i "$picture" -vf scale=800:450 "small/$(basename "$picture")"; done
+          ffmpeg -loglevel error -framerate 1 -pattern_type glob -i 'small/*.png' \
+            -vf "tile=2x3:padding=6:color=red" -fps_mode passthrough -q:v 6 out/sheet-%02d.jpg
           for sheet in out/sheet-*.jpg; do echo "SHEET $(basename "$sheet") $(base64 -w0 "$sheet")" | fold -w 60000 | sed '2,$s/^/MORE /'; done
