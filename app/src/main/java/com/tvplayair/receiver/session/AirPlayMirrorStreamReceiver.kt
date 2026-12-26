@@ -325,7 +325,7 @@ class AirPlayMirrorStreamReceiver(
 
     /** The control connection that owns the picture on the TV. */
     internal fun activeOwner(): AirPlayConnectionCrypto? =
-        synchronized(streamLock) { activeSetup?.owner ?: reopenable?.owner }
+        synchronized(streamLock) { (pendingSetup ?: activeSetup ?: reopenable)?.owner }
 
     /** With [handoff], whoever closes the stream already knows what the TV shows next. */
     internal fun closeActiveStream(reason: String, handoff: Boolean = true) {

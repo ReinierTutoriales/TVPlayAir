@@ -151,7 +151,8 @@ class AirPlayDirectHttpServer(
                 }
             }
         },
-        onAudioDescribed = audioTakeover::onAudioDescribed
+        onAudioDescribed = audioTakeover::onAudioDescribed,
+        onAudioSession = audioTakeover::onAudioSession
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {

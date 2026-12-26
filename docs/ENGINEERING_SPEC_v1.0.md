@@ -73,7 +73,7 @@ El sistema separa estrictamente la red/protocolo del renderizado y la UI mediant
   - En dispositivos que Android identifica como de poca RAM, el búfer de vídeo directo usa un objetivo de 24 MiB y un rango de 8 a 16 segundos.
   - Se libera MediaCodec del espejo antes de preparar ExoPlayer. `onRenderedFirstFrame` registra cuándo ExoPlayer muestra imagen.
 - **Dimensiones de duplicación.** La selección de MediaCodec usa el tamaño del SPS de H.264 o HEVC cuando está disponible. El tamaño del encabezado AirPlay sirve de respaldo.
-- **Retorno limpio al Espejo (Caché SPS/PPS + Compuerta IDR)**: Al detener ExoPlayer, se recrea MediaCodec (baja latencia cuando el decodificador la admite), se inyectan los últimos headers SPS/PPS/VPS cacheados y se descartan todos los paquetes entrantes hasta recibir el primer frame IDR limpio (evita corrupción/pantalla verde).
+- **Retorno limpio al Espejo (Caché SPS/PPS + Compuerta IDR)**: Al detener ExoPlayer, se recrea MediaCodec (baja latencia cuando el decodificador la admite), se inyectan los últimos headers SPS/PPS/VPS cacheados y se decodifica de nuevo desde la última imagen completa guardada, sin mostrar las atrasadas. Si no cabe en la reserva de 24 MB, se espera otra imagen completa.
 - **Audio**: Google Oboe (C++) lee directamente del SharedRingBuffer de audio con ajuste manual de sincronización (-200 ms a +200 ms). AudioFocus nativo arbitra la transición con ExoPlayer.
 
 ### Capa 3: Capa de Interacción (Proceso Principal)
@@ -90,7 +90,7 @@ El sistema separa estrictamente la red/protocolo del renderizado y la UI mediant
 
 ### Plano de Datos (SharedRingBuffer SPSC Lock-Free)
 
-- Tamaños fijos: 16 MB para Video (absorbe keyframes 4K HEVC/H.264) y 512 KB para Audio PCM.
+- Tamaños fijos: 32 MB para Video (absorbe keyframes 4K HEVC/H.264) y 512 KB para Audio PCM.
 - Alineación: `alignas(64)` individual en `writePos` y `readPos` dentro de `RingHeader` para eliminar false sharing entre núcleos.
 - Validación: Campo atómico `magic` (`0x5456504C`) escrito con `memory_order_release` por el productor antes de enviar los fd por AIDL.
 - Política de errores:
