@@ -25,10 +25,11 @@ check_visible() {
   adb shell am start -W -n "$package/.MainActivity" > /dev/null
   wait "$capture"
   for service in _airplay _raop; do
+    # Not grep -q: it stops reading early, and with pipefail that counts as a failure.
     # An announcement has all the records as answers. A reply to a question has one, and extras.
-    grep -E "\[0q\] ([4-9]|[0-9]{2,})/" mdns.txt | grep -q "$service._tcp.local. PTR .*TVPlayAir"
+    grep -E "\[0q\] ([4-9]|[0-9]{2,})/" mdns.txt | grep "$service._tcp.local. PTR .*TVPlayAir" > /dev/null
     report $? "$1: the TV announces its $service service"
-    grep -E "\[0q\] [1-9]" mdns.txt | grep -q "$service._tcp.local. PTR .*TVPlayAir"
+    grep -E "\[0q\] [1-9]" mdns.txt | grep "$service._tcp.local. PTR .*TVPlayAir" > /dev/null
     report $? "$1: the TV sends its $service service when something asks"
     adb logcat -d -s MdnsAdvertiser | grep "Confirmed $service._tcp" > /dev/null
     report $? "$1: the TV sees its $service service"
