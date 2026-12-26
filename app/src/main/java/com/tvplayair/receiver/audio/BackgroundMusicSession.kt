@@ -28,6 +28,7 @@ internal class BackgroundMusicSession(
         setCallback(object : MediaSession.Callback() {
             override fun onPlay() = onCommand(DacpCommand.PLAY)
             override fun onPause() = onCommand(DacpCommand.PAUSE)
+            override fun onStop() = onCommand(DacpCommand.PAUSE)
             override fun onSkipToNext() = onCommand(DacpCommand.NEXT)
             override fun onSkipToPrevious() = onCommand(DacpCommand.PREVIOUS)
         })
@@ -58,7 +59,7 @@ internal class BackgroundMusicSession(
             PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 )
                 .run {
                     val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED

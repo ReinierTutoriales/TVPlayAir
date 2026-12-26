@@ -133,8 +133,16 @@ internal fun TvStandbyScreen(
             )
             StandbyCard(
                 icon = R.drawable.ic_tv_open,
-                iconContainer = if (state.overlayAccessGranted) scheme.tertiaryContainer else scheme.errorContainer,
-                iconColor = if (state.overlayAccessGranted) scheme.onTertiaryContainer else scheme.onErrorContainer,
+                iconContainer = when {
+                    !state.overlayAccessGranted -> scheme.errorContainer
+                    state.autoOpenVisual -> scheme.tertiaryContainer
+                    else -> scheme.surfaceVariant
+                },
+                iconColor = when {
+                    !state.overlayAccessGranted -> scheme.onErrorContainer
+                    state.autoOpenVisual -> scheme.onTertiaryContainer
+                    else -> scheme.onSurfaceVariant
+                },
                 title = stringResource(R.string.standby_auto_open),
                 detail = stringResource(state.autoOpenSettingText),
                 interactive = interactive,
