@@ -130,7 +130,7 @@ fun TvOverlayMenu(
             )
         }
         // A held picture that nothing follows must not look stuck, but the next item usually takes a moment.
-        val waiting = state.hold == PlaybackHold.VIDEO && !state.showingAudio && direct == null
+        val waiting = state.holdsPicture && !state.showingAudio && direct == null
         if (state.showingVideoLoading || waiting) {
             VideoLoading(Modifier.align(Alignment.Center), delayMs = if (waiting) 1_200 else 400)
         }

@@ -255,4 +255,15 @@ class TvOverlayStateTest {
         assertNull(held.withAudioStreamStarted(1).visibleDirectAudio)
         assertNull(held.withoutHold().visibleDirectAudio)
     }
+
+    @Test
+    fun soundOfTheMirroredPhoneDoesNotOpenTheMusicScreenWhileItsLastPictureStays() {
+        val held = TvOverlayState().withAudioStreamStarted(4)
+            .withPresentation(PresentationState.MIRROR_ACTIVE)
+            .withMirrorHeld().withPresentation(PresentationState.IDLE)
+        assertEquals("held", held.screen)
+        assertEquals("home", held.withAudioStreamStopped(4).withoutHold().screen)
+        assertEquals("audio", held.withoutHold().screen)
+        assertEquals("loading", held.withoutHold().withPresentation(PresentationState.SWITCHING_TO_DIRECT).screen)
+    }
 }

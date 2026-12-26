@@ -193,7 +193,7 @@ def main():
     def show(screen):
         return lambda: session["mirror"].show(screen)
 
-    def end(name, teardown=True, sound="silence", within=9.0):
+    def end(name, teardown=True, sound="silence", within=5.0):
         check.step(name, lambda: session["mirror"].end(teardown), "standby", sound, within=within, hold=within + 4)
 
     def wifi_fails():
@@ -244,7 +244,7 @@ def main():
             mirror("mirroring starts again", start(wide))
             mirror("the phone opens the picture connection again",
                    lambda: (session["mirror"].reconnect(), session["mirror"].show(upright)), within=5)
-            end("the phone disappears", teardown=False)
+            end("the phone disappears", teardown=False, within=9)
         else:
             mirror("mirroring starts with sound", start(wide, sound=True), sound="phone", hold=14)
             mirror("the phone turns with sound", show(upright), sound="phone")
@@ -259,20 +259,20 @@ def main():
                 session["mirror"].start_picture()
                 session["mirror"].show(wide)
             mirror("the phone mirrors again after the video", film_ends, within=6, sound="phone", hold=14)
-            end("mirroring with sound ends", within=12)
+            end("mirroring with sound ends")
 
             def music():
                 session["music"] = Music(phone)
                 session["music"].play(song)
             check.step("music plays", music, None, "song", hold=10)
             mirror("mirroring starts over the music", start(upright, sound=True), within=6, sound="phone", hold=14)
-            end("mirroring over music ends", sound=None, within=12)
-            session["music"].end()
+            end("mirroring over music ends", sound=None)
+            session["music"].end(teardown=False)  # The TV closed it when the mirroring took its place.
             check.step("a direct video plays", lambda: session.update(film=Video(phone, film)), "film", "film",
                        within=8, hold=14)
             mirror("mirroring starts over the video", start(wide, sound=True), within=6, sound="phone", hold=14)
             session["film"].end(stop=False)
-            end("mirroring over a video ends", within=12)
+            end("mirroring over a video ends")
             for turn in range(3):
                 mirror(f"quick start {turn + 1}", start(wide, sound=True), sound="phone", hold=6)
                 session["mirror"].end()

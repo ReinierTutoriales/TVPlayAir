@@ -55,7 +55,6 @@ import com.tvplayair.receiver.ui.TvTheme
 import com.tvplayair.receiver.ui.TvOverlayMenu
 import com.tvplayair.receiver.ui.MIRROR_HOLD_MS
 import com.tvplayair.receiver.ui.PLAYBACK_HOLD_MS
-import com.tvplayair.receiver.ui.PlaybackHold
 import com.tvplayair.receiver.ui.TvOverlayState
 import com.tvplayair.receiver.video.DIRECT_STARTUP_TIMEOUT_MS
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
@@ -401,7 +400,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             }
 
             override fun onAudioStreamStarted(generationId: Int) {
-                val replacesHeldVideo = overlayState.hold == PlaybackHold.VIDEO
+                val replacesHeldVideo = overlayState.holdsPicture
                 mainHandler.removeCallbacks(endPlaybackHold)
                 overlayState = overlayState.withAudioStreamStarted(generationId)
                 if (replacesHeldVideo) hideAllSurfaces()
@@ -982,7 +981,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     /** With [hold], the last picture stays for a moment, in case a direct video follows. */
     private fun finishMirrorPresentation(hold: Boolean = false) {
         val holds = hold && screenStarted && presentationCoordinator.state == PresentationState.MIRROR_ACTIVE
-        if (holds) overlayState = overlayState.withVideoHeld()
+        if (holds) overlayState = overlayState.withMirrorHeld()
         mirrorGeneration = null
         mirrorRequested = false
         if (!overlayState.audioProjectionActive) {
@@ -1139,7 +1138,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     }
 
     override fun hideAllSurfaces() {
-        if (overlayState.hold == PlaybackHold.VIDEO) return
+        if (overlayState.holdsPicture) return
         directFrameVisible = false
         mirrorSurfaceView.visibility = View.INVISIBLE
         directSurfaceView.visibility = View.INVISIBLE
