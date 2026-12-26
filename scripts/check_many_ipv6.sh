@@ -49,18 +49,18 @@ adb install -r -g "$apk" > /dev/null || exit 1
 # Otherwise the system screens that ask for these stay in front when the app opens again.
 adb shell dumpsys deviceidle whitelist "+$package" > /dev/null
 adb shell appops set "$package" SYSTEM_ALERT_WINDOW allow
-# Android can finish its start before it joins the network.
-link=
+# Android can finish its start before it joins the Wi-Fi. Until then the emulator only has eth0,
+# its mobile network, where nothing is announced.
+link=wlan0
 deadline=$((SECONDS + 120))
-while [ -z "$link" ] && [ "$SECONDS" -lt "$deadline" ]; do
-  link=$(adb shell ip route get 10.0.2.2 2> /dev/null | grep -oE "dev [a-z0-9]+" | cut -d' ' -f2)
-  [ -n "$link" ] || sleep 2
+until adb shell ip -4 addr show dev "$link" 2> /dev/null | grep "inet " > /dev/null; do
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "The emulator did not join its Wi-Fi in 120 s, so nothing was checked"
+    adb shell ip addr
+    exit 1
+  fi
+  sleep 2
 done
-if [ -z "$link" ]; then
-  echo "The emulator did not join its network in 120 s, so nothing was checked"
-  adb shell ip addr
-  exit 1
-fi
 echo "network interface: $link"
 check_visible "normal network"
 
