@@ -35,7 +35,7 @@ Dependabot revisa cada semana Gradle y las acciones de CI (`.github/dependabot.y
 
 | Fallo publicado en proyectos de vídeo y AirPlay | En TVPlayAir |
 |---|---|
-| Android 14 deja de anunciar el equipo si la red reparte muchas direcciones IPv6 | **Corregido**: con 6 o más, la app se anuncia sola con su dirección IPv4 (`MdnsResponder`) |
+| Android 14 deja de anunciar el equipo si la red reparte muchas direcciones IPv6 | **Reproducido y corregido**. Con 14 direcciones más, Android 14 no logra enviar ningún anuncio y solo responde si el teléfono pregunta; con 60 tampoco responde y el equipo desaparece. Con 6 o más, la app se anuncia sola con su dirección IPv4 (`MdnsResponder`) y se ve en ambos casos. Prueba: `ADDRESSES=60 scripts/check_many_ipv6.sh app.apk` |
 | El identificador del mando remoto pierde los ceros iniciales | Ya cubierto (`isSameDacpService`) |
 | Lista HLS sin extensión `.m3u8` | Ya cubierto (se repite como HLS) |
 | `/scrub` o `/rate` sin valor o con `nan` | Ya cubierto (se ignoran) |
