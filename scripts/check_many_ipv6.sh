@@ -64,21 +64,36 @@ done
 echo "network interface: $link"
 check_visible "normal network"
 
+seen_after_loss() {
+  adb logcat -d -s MdnsAdvertiser | grep "Confirmed $1._tcp" > /dev/null
+}
+
 # The receiver must come back by itself each time that the TV loses its Wi-Fi.
 for round in 1 2 3; do
   adb logcat -c
+  adb shell "timeout 70 tcpdump -l -ni any -vv udp port 5353" > mdns.txt 2> /dev/null &
+  capture=$!
   adb shell svc wifi disable
   sleep 5
   adb shell svc wifi enable
   deadline=$((SECONDS + 60))
-  until [ "$(adb logcat -d -s MdnsAdvertiser | grep -c "Confirmed _\(airplay\|raop\)._tcp")" -ge 2 ] ||
-    [ "$SECONDS" -ge "$deadline" ]; do sleep 1; done
+  until { seen_after_loss _airplay && seen_after_loss _raop; } || [ "$SECONDS" -ge "$deadline" ]; do sleep 1; done
+  adb shell pkill tcpdump
+  wait "$capture"
+  before=$failures
   for service in _airplay _raop; do
-    adb logcat -d -s MdnsAdvertiser | grep "Confirmed $service._tcp" > /dev/null
+    grep -E "\[0q\] [1-9]" mdns.txt | grep "$service._tcp.local. PTR .*TVPlayAir" > /dev/null
+    report $? "Wi-Fi lost $round times: the TV sends its $service service again"
+    seen_after_loss "$service"
     report $? "Wi-Fi lost $round times: the TV sees its $service service again"
   done
+  if [ "$failures" != "$before" ]; then
+    echo "--- log, Wi-Fi lost $round times"
+    adb logcat -d | grep -E "MdnsAdvertiser|NsdService|MdnsDiscovery|MdnsSocket|MdnsInterface|route=network|AndroidRuntime" | cut -c1-240 | head -120
+    echo "--- packets"
+    grep -E "_airplay|_raop" mdns.txt | cut -c1-300 | tail -40
+  fi
 done
-adb logcat -d -s MdnsAdvertiser | tail -8
 
 adb shell "for number in \$(seq $addresses); do ip -6 addr add fd00:a11:7:\$number::20/64 dev $link; done"
 sleep 3
