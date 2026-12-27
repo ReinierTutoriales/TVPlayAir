@@ -401,3 +401,19 @@ Revisión de todo el código contra los fallos publicados este mes en receptores
 | Ajustes | Cuatro filas con el mismo icono | Iconos propios y un apartado «Duplicar pantalla» |
 
 `scripts/check_app_switching.py` y `scripts/check_mirroring.py` repiten los dos primeros fallos en cada cambio.
+
+## Identidad de listas HLS y de canciones (2026-12-27)
+
+Fallos reproducidos con secuencias deterministas en `FcupRequestsTest` y `RaopNowPlayingTest`, que fallan con el código anterior. Validación en el TV: puertas 41 y 42 **pendientes**.
+
+| Situación | Antes | Ahora |
+|---|---|---|
+| Llega tarde la lista de un vídeo anterior, sin identificador y con la misma URL | Se usaba en el vídeo nuevo | Se descarta y se vuelve a pedir la del vídeo nuevo |
+| Dos lectores esperan la misma lista y uno agota su plazo | El otro recibía un error aunque le quedara tiempo | Sigue esperando. Un lector nuevo hace otra petición, por si la primera se perdió |
+| Cambio de canción sin marca de tiempo mientras se prepara la carátula anterior | La carátula anterior aparecía en la canción nueva | Se descarta |
+| Canción nueva sin `FLUSH`, o tras un salto en la anterior | Heredaba el progreso y la duración | Empieza sin progreso hasta que llega el suyo |
+| El emisor retira la carátula durante un salto | Volvía a aparecer | Sigue retirada |
+| Dos carátulas seguidas de la misma canción | La primera podía llegar después y tapar la segunda | Gana la última. La que ya no sirve no se decodifica |
+| El emisor completa el artista o el álbum de la misma canción | Perdía la carátula | Conserva carátula y progreso |
+
+Una respuesta sin identificador se atribuye a la petición más antigua de su URL, es decir, supone que el emisor contesta en orden. Las respuestas con identificador no dependen de eso.

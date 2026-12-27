@@ -475,6 +475,7 @@ internal class RaopRtspServer(
                         val itemGen = nowPlaying.beginArtwork(source, timestamp)
                         if (itemGen != null) {
                             artworkExecutor.execute {
+                                if (!nowPlaying.isArtworkCurrent(itemGen)) return@execute
                                 // An unreadable cover must not leave the previous one.
                                 nowPlaying.artwork(source, timestamp, displayArtwork(rawArtwork), itemGen)
                             }
@@ -482,11 +483,8 @@ internal class RaopRtspServer(
                     }
                     "image/none" -> {
                         val itemGen = nowPlaying.beginArtwork(source, timestamp)
-                        if (itemGen != null) {
-                            artworkExecutor.execute {
-                                nowPlaying.artwork(source, timestamp, null, itemGen)
-                            }
-                        }
+                        // Nothing to decode, and a FLUSH right behind must not cancel the removal.
+                        if (itemGen != null) nowPlaying.artwork(source, timestamp, null, itemGen)
                     }
                     "text/parameters", null -> {
                         nowPlaying.withOwner(source) { updateVolume(request.body) }

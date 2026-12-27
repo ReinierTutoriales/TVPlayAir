@@ -2,6 +2,7 @@ package com.tvplayair.receiver.session
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -167,5 +168,99 @@ class RaopNowPlayingTest {
         session.artwork(phone, 200L, null, session.beginArtwork(phone, 200L))
         assertNull(shown?.artwork)
         assertNull(shown?.track)
+    }
+
+    private class Screen(var now: Long = 0L) {
+        var shown: RaopNowPlaying? = null
+        val session = RaopNowPlayingSession({ now }) { shown = it }
+        val phone = Any().also { session.activate(it) }
+    }
+
+    private val first = RaopTrack("First", "A", null)
+    private val second = RaopTrack("Second", "B", null)
+
+    @Test
+    fun aLateCoverWithoutTimestampDoesNotReachTheNextSong() {
+        for (at in listOf(null, 100L)) with(Screen()) {
+            session.track(phone, at, first)
+            val item = checkNotNull(session.beginArtwork(phone, null))
+            session.track(phone, null, second)
+            session.artwork(phone, null, byteArrayOf(1), item)
+            assertEquals(second, shown?.track)
+            assertNull(shown?.artwork)
+        }
+    }
+
+    @Test
+    fun aLateCoverDoesNotReplaceANewerOneOfTheSameSong() = with(Screen()) {
+        session.track(phone, 100L, first)
+        val old = checkNotNull(session.beginArtwork(phone, 100L))
+        val new = checkNotNull(session.beginArtwork(phone, 100L))
+        assertFalse(session.isArtworkCurrent(old))
+        session.artwork(phone, 100L, null, new)
+        session.artwork(phone, 100L, byteArrayOf(1), old)
+        assertNull(shown?.artwork)
+    }
+
+    @Test
+    fun aNewSongDoesNotInheritProgressWithoutFlush() {
+        // The second case skips to a song whose clock is still inside the previous one.
+        for (at in listOf(null, 3_000_000L)) with(Screen()) {
+            session.track(phone, at?.let { 100L }, first)
+            session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
+            session.track(phone, at, second)
+            assertEquals(second, shown?.track)
+            assertNull(shown?.progress)
+        }
+    }
+
+    @Test
+    fun aSongAfterASeekDoesNotInheritItsProgress() = with(Screen()) {
+        session.track(phone, null, first)
+        session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
+        session.onFlush(phone)
+        session.progress(phone, RaopProgressRange(0L, 4_000_000L, 8_000_000L))
+        session.track(phone, null, second)
+        assertNull(shown?.progress)
+    }
+
+    @Test
+    fun progressThatArrivesBeforeItsTitleIsKept() {
+        for (flush in listOf(false, true)) with(Screen()) {
+            session.track(phone, null, first)
+            session.progress(phone, RaopProgressRange(0L, 0L, 8_000_000L))
+            if (flush) session.onFlush(phone)
+            session.progress(phone, RaopProgressRange(0L, 0L, 4_410_000L))
+            session.track(phone, null, second)
+            assertEquals(100_000L, shown?.progress?.durationMs)
+            session.track(phone, null, first)
+            assertNull(shown?.progress)
+        }
+    }
+
+    @Test
+    fun completingTheNamesOfASongKeepsItsCoverAndProgress() = with(Screen()) {
+        session.track(phone, null, RaopTrack("First", null, null))
+        session.progress(phone, RaopProgressRange(0L, 0L, 4_410_000L))
+        val late = checkNotNull(session.beginArtwork(phone, null))
+        session.track(phone, null, first)
+        session.artwork(phone, null, byteArrayOf(1), late)
+        session.track(phone, null, first.copy(album = "Album"))
+        assertEquals("Album", shown?.track?.album)
+        assertArrayEquals(byteArrayOf(1), shown?.artwork)
+        assertEquals(100_000L, shown?.progress?.durationMs)
+    }
+
+    @Test
+    fun aRemovedCoverDoesNotReturnAfterASeek() {
+        for (at in listOf(null, 90_000L)) with(Screen()) {
+            session.track(phone, 5_000L, first)
+            session.artwork(phone, 5_000L, byteArrayOf(1))
+            session.onFlush(phone)
+            session.artwork(phone, at, null, session.beginArtwork(phone, at))
+            session.track(phone, 90_000L, first)
+            assertEquals(first, shown?.track)
+            assertNull(shown?.artwork)
+        }
     }
 }

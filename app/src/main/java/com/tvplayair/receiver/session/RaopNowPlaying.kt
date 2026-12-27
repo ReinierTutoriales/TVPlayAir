@@ -4,7 +4,13 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
-data class RaopTrack(val title: String?, val artist: String?, val album: String?)
+data class RaopTrack(val title: String?, val artist: String?, val album: String?) {
+    /** The sender can complete the names of a song that already plays. */
+    fun isSameItemAs(other: RaopTrack): Boolean = this == other ||
+        (title != null && title == other.title && matches(artist, other.artist) && matches(album, other.album))
+
+    private fun matches(name: String?, other: String?) = name == null || other == null || name == other
+}
 
 data class RaopRemote(val dacpId: String, val activeRemote: String, val address: InetAddress? = null)
 
@@ -105,16 +111,23 @@ internal class RaopNowPlayingSession(
     private var beforeFlush: RaopNowPlaying? = null
     private var itemLengthMs: Long? = null
     private var progressRange: RaopProgressRange? = null
+    // The song that the current progress describes, or null while its title has not arrived.
+    private var progressTrack: RaopTrack? = null
 
     /**
      * Reserves the item that a cover belongs to before the cover is decoded. The cover can arrive
-     * before its title, and the title must not make it look late.
+     * before its title, and the title must not make it look late. A cover that is still being decoded
+     * gives way to this one.
      */
     @Synchronized
     fun beginArtwork(source: Any, at: Long?): Long? {
         if (owner !== source || (at != null && trackTimestampUnconfirmed && at == timestamp) || !advance(at)) return null
-        return itemGeneration
+        return ++itemGeneration
     }
+
+    /** False for a cover that is already late, so that it does not delay the next one. */
+    @Synchronized
+    fun isArtworkCurrent(itemGeneration: Long): Boolean = itemGeneration == this.itemGeneration
 
     @Synchronized
     fun onFlush(source: Any) {
@@ -144,6 +157,10 @@ internal class RaopNowPlayingSession(
             beforeFlush = null
             current = RaopNowPlaying(remote = current.remote)
         }
+        // Progress can arrive before its title. Only another length tells it from the current song's.
+        val describesNextItem = if (previous == null) beforeFlush != null
+            else previous >= 1_000L && abs(length - previous) > 1_000L
+        progressTrack = current.track.takeUnless { describesNextItem }
         // Live streams have no usable length.
         val progress = if (length < 1_000L) null
             else RaopProgress(range.positionMs, length, updatedAtMs = nowMs(), running = true)
@@ -160,6 +177,7 @@ internal class RaopNowPlayingSession(
         beforeFlush = null
         itemLengthMs = null
         progressRange = null
+        progressTrack = null
         current = RaopNowPlaying(remote = remote)
         onActivated()
         show(current)
@@ -168,18 +186,23 @@ internal class RaopNowPlayingSession(
     @Synchronized
     fun track(source: Any, at: Long?, track: RaopTrack, remote: RaopRemote? = null) {
         if (owner !== source || !advance(at)) return
-        if (at == null && timestamp != null && current.track != track) trackTimestampUnconfirmed = true
+        val anotherItem = current.track?.isSameItemAs(track) == false
+        if (at == null && anotherItem) {
+            // Without a timestamp, only the title shows that a cover in progress is now late.
+            itemGeneration++
+            if (timestamp != null) trackTimestampUnconfirmed = true
+        }
         if (at != null) trackTimestampUnconfirmed = false
         // advance() drops the cover, and a seek may repeat only the title.
         val previous = beforeFlush
-        val sameItemArtwork = previous?.takeIf { it.track == track }?.artwork
-        if (previous?.track != null && previous.track != track && current.progress === previous.progress) {
-            current = current.copy(progress = null)
-        }
+        val sameItemArtwork = previous?.takeIf { it.track?.isSameItemAs(track) == true }?.artwork
+        val staleAfterFlush = previous?.track?.isSameItemAs(track) == false && current.progress === previous.progress
+        if (staleAfterFlush || progressTrack?.isSameItemAs(track) == false) current = current.copy(progress = null)
+        progressTrack = track.takeIf { current.progress != null }
         beforeFlush = null
         val next = current.copy(
             track = track,
-            artwork = current.artwork.takeIf { current.track == null || current.track == track } ?: sameItemArtwork,
+            artwork = current.artwork.takeUnless { anotherItem } ?: sameItemArtwork,
             remote = remote ?: current.remote
         )
         if (current == next) return
@@ -199,6 +222,8 @@ internal class RaopNowPlayingSession(
             (at != null && trackTimestampUnconfirmed && at == timestamp) ||
             !advance(at)
         ) return
+        // A seek brings back the cover from before it, so it must know that this one replaced it.
+        beforeFlush = beforeFlush?.copy(artwork = artwork)
         if (current === shown && current.artwork.contentEquals(artwork)) return
         current = current.copy(artwork = artwork)
         show(current)
@@ -236,6 +261,7 @@ internal class RaopNowPlayingSession(
         beforeFlush = null
         itemLengthMs = null
         progressRange = null
+        progressTrack = null
         current = RaopNowPlaying()
         show(null)
     }

@@ -7,7 +7,9 @@ import java.util.concurrent.CompletableFuture
 internal class FcupRequests {
     enum class Delivery { QUEUED, WRITTEN, ACKNOWLEDGED }
 
-    class Request(val id: Int, val url: String) {
+    class Request(val id: Int, val url: String, val playbackId: Long) {
+        internal var readers = 1 // Guarded by FcupRequests.
+
         @Volatile
         var delivery = Delivery.QUEUED
             private set
@@ -17,10 +19,14 @@ internal class FcupRequests {
         val result = CompletableFuture<ByteArray>()
     }
 
+    private class Question(val id: Int, val url: String, val playbackId: Long)
+
     private var playbackId: Long? = null
     private var nextId = 1
     private val byId = mutableMapOf<Int, Request>()
     private val byUrl = mutableMapOf<String, Request>()
+    // What the sender was asked and has not answered, oldest first. Outlives a playback change.
+    private val unanswered = ArrayDeque<Question>()
 
     @Synchronized
     fun reset(playbackId: Long? = null) {
@@ -34,11 +40,17 @@ internal class FcupRequests {
     @Synchronized
     fun acquire(playbackId: Long, url: String, enqueue: (Int) -> Boolean): Request? {
         if (this.playbackId != playbackId) return null
-        byUrl[url]?.let { return it }
-        val request = Request(nextId++, url)
+        byUrl[url]?.let {
+            it.readers++
+            return it
+        }
+        val request = Request(nextId++, url, playbackId)
         byId[request.id] = request
         byUrl[url] = request
-        if (enqueue(request.id)) return request
+        if (enqueue(request.id)) {
+            awaitAnswer(request)
+            return request
+        }
         remove(request)
         return null
     }
@@ -52,33 +64,72 @@ internal class FcupRequests {
 
     @Synchronized
     fun fail(id: Int, reason: String): Boolean {
+        unanswered.removeAll { it.id == id }
         val request = byId[id] ?: return false
         remove(request)
         return request.result.completeExceptionally(IOException(reason))
     }
 
-    @Synchronized
-    fun complete(id: Int?, url: String?, data: ByteArray?, senderStatus: Int? = null): Boolean {
-        val request = (if (id != null) byId[id] else byUrl[url]) ?: return false
-        if (url != null && request.url != url) return false
-        remove(request)
-        return when {
-            senderStatus != null && senderStatus in 400..599 ->
-                request.result.completeExceptionally(SenderHttpError(senderStatus))
-            data == null || data.isEmpty() -> request.result.completeExceptionally(MissingResponseData())
-            else -> request.result.complete(data)
+    /**
+     * Videos can repeat a URL, such as mlhls://localhost/master.m3u8. A response without an id
+     * answers the oldest question about its URL. If a previous video asked that question, the
+     * response is dropped and [askAgain] gets the current request, because the previous video may
+     * have been stopped before the sender answered. [askAgain] runs without the lock of this object.
+     */
+    fun complete(
+        id: Int?,
+        url: String?,
+        data: ByteArray?,
+        senderStatus: Int? = null,
+        askAgain: (Request) -> Unit = {}
+    ): Boolean {
+        val repeated = synchronized(this) {
+            val request = if (id != null) {
+                unanswered.removeAll { it.id == id && (url == null || it.url == url) }
+                byId[id]
+            } else {
+                val asked = unanswered.firstOrNull { it.url == url }?.also(unanswered::remove)
+                val current = byUrl[url]
+                if (asked != null && asked.playbackId != playbackId) {
+                    current?.let(::awaitAnswer) ?: return false
+                    return@synchronized current
+                }
+                asked?.let { byId[it.id] } ?: current
+            } ?: return false
+            if (url != null && request.url != url) return false
+            remove(request)
+            return when {
+                senderStatus != null && senderStatus in 400..599 ->
+                    request.result.completeExceptionally(SenderHttpError(senderStatus))
+                data == null || data.isEmpty() -> request.result.completeExceptionally(MissingResponseData())
+                else -> request.result.complete(data)
+            }
         }
+        askAgain(repeated)
+        return false
     }
 
+    /** Ends the wait of one reader. The others keep the request, but new readers ask again. */
     @Synchronized
     fun cancel(request: Request) {
         if (byId[request.id] !== request) return
+        byUrl.remove(request.url, request)
+        if (--request.readers > 0) return
         remove(request)
         request.result.cancel(false)
     }
 
+    private fun awaitAnswer(request: Request) {
+        unanswered += Question(request.id, request.url, request.playbackId)
+        if (unanswered.size > MAX_UNANSWERED) unanswered.removeFirst()
+    }
+
     private fun remove(request: Request) {
         byId.remove(request.id)
-        byUrl.remove(request.url)
+        byUrl.remove(request.url, request)
+    }
+
+    private companion object {
+        const val MAX_UNANSWERED = 64
     }
 }
