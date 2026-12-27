@@ -497,7 +497,7 @@ class AirPlayDirectHttpServer(
             ?: params["statusCode"]
             ?: root["FCUP_Response_StatusCode"]) as? Number)?.toInt()?.takeIf { it in 400..599 }
         if (senderStatus != null && identifiedFcupResponse) {
-            if (!fcupRequests.complete(reqId, respUrl, null, senderStatus)) {
+            if (!fcupRequests.complete(reqId, respUrl, null, senderStatus, ::repeatFcupRequest)) {
                 Log.i(TAG, "Ignoring unmatched FCUP error id=$reqId")
             }
             return true
@@ -527,10 +527,19 @@ class AirPlayDirectHttpServer(
             Log.i(TAG, "<- FCUP response id=$reqId len=${dataBytes.size}")
         }
 
-        if (!fcupRequests.complete(reqId, respUrl, dataBytes)) {
+        if (!fcupRequests.complete(reqId, respUrl, dataBytes, askAgain = ::repeatFcupRequest)) {
             Log.i(TAG, "Ignoring unmatched FCUP response id=$reqId")
         }
         return true
+    }
+
+    private fun repeatFcupRequest(request: FcupRequests.Request) {
+        val sent = playbackEvents.withPlayback(request.playbackId) {
+            playbackEvents.sendFcupRequest(request.url, request.id)
+        } == true
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+            "route=fcup id=${request.playbackId} event=late_response_dropped request=${request.id} asked_again=$sent")
+        if (!sent) fcupRequests.fail(request.id, "FCUP request could not be repeated")
     }
 
     private fun findFirstByteArrayInMap(map: Map<*, *>): ByteArray? {

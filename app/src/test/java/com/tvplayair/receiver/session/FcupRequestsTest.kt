@@ -119,4 +119,84 @@ class FcupRequestsTest {
         assertFalse(retry.result.isDone)
         assertTrue(requests.complete(retry.id, videoUrl, byteArrayOf(3)))
     }
+
+    @Test
+    fun aLateResponseWithoutIdNeverCompletesTheSameUrlOfAnotherVideo() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        requests.acquire(1, videoUrl) { true }!!
+        requests.reset(2)
+        val next = requests.acquire(2, videoUrl) { true }!!
+
+        val askedAgain = mutableListOf<Int>()
+        assertFalse(requests.complete(null, videoUrl, byteArrayOf(1)) { askedAgain += it.id })
+        assertFalse(next.result.isDone)
+        // The answer could also have been the right one, so the sender gets the question again.
+        assertEquals(listOf(next.id), askedAgain)
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(2), next.result.join())
+    }
+
+    @Test
+    fun aLateErrorWithoutIdDoesNotFailAnotherVideo() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        val timedOut = requests.acquire(1, videoUrl) { true }!!
+        requests.cancel(timedOut)
+        requests.reset(2)
+        val next = requests.acquire(2, videoUrl) { true }!!
+
+        assertFalse(requests.complete(null, videoUrl, null, senderStatus = 404))
+        assertFalse(next.result.isDone)
+    }
+
+    @Test
+    fun anAnsweredOrUnsentRequestDoesNotDelayTheNextVideo() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        val answered = requests.acquire(1, videoUrl) { true }!!
+        requests.complete(answered.id, videoUrl, byteArrayOf(1))
+        val evicted = requests.acquire(1, videoUrl) { true }!!
+        requests.fail(evicted.id, "evicted")
+        requests.acquire(1, videoUrl) { false }
+        val lateButIdentified = requests.acquire(1, videoUrl) { true }!!
+        requests.reset(2)
+        val next = requests.acquire(2, videoUrl) { true }!!
+
+        assertFalse(requests.complete(lateButIdentified.id, videoUrl, byteArrayOf(2)))
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(3)))
+        assertArrayEquals(byteArrayOf(3), next.result.join())
+    }
+
+    @Test
+    fun aReaderThatGivesUpDoesNotInterruptTheOthers() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        val first = requests.acquire(1, videoUrl) { true }!!
+        val second = requests.acquire(1, videoUrl) { error("Duplicate request") }!!
+        requests.cancel(first)
+        assertFalse(second.result.isDone)
+
+        // The sender may have lost the first request, so a new reader asks again.
+        val retry = requests.acquire(1, videoUrl) { true }!!
+        assertNotEquals(second.id, retry.id)
+        assertTrue(requests.complete(second.id, videoUrl, byteArrayOf(1)))
+        assertArrayEquals(byteArrayOf(1), second.result.join())
+        assertFalse(retry.result.isDone)
+        assertTrue(requests.complete(retry.id, videoUrl, byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(2), retry.result.join())
+    }
+
+    @Test
+    fun theLastReaderThatGivesUpRetiresTheRequest() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        val request = requests.acquire(1, videoUrl) { true }!!
+        requests.acquire(1, videoUrl) { error("Duplicate request") }
+        requests.cancel(request)
+        assertSame(request, requests.pending(request.id))
+        requests.cancel(request)
+        assertTrue(request.result.isCancelled)
+        assertNull(requests.pending(request.id))
+    }
 }
