@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from xml.etree import ElementTree
 
 from check_app_switching import (COLORS, MEDIA_PORT, PACKAGE, WINDOW, Check, Tv, adb, connect_phone, install, runs,
                                  shell)
@@ -274,10 +275,15 @@ def focused():
     """The description of the control that has the focus."""
     for _ in range(6):
         shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
-        for node in re.findall(r"<node[^>]*>", shell("cat /sdcard/ui.xml")):
-            if 'focused="true"' in node and PACKAGE in node:
-                words = re.search(r'content-desc="([^"]+)"', node) or re.search(r'text="([^"]+)"', node)
-                return (words[1] if words else "") + " " + re.search(r'bounds="([^"]+)"', node)[1]
+        try:
+            screen = ElementTree.fromstring(shell("cat /sdcard/ui.xml"))
+        except ElementTree.ParseError:
+            screen = ()
+        for node in screen.iter("node") if len(screen) else ():
+            if node.get("focused") == "true" and node.get("package") == PACKAGE:
+                # A list that scrolls keeps the focus at the same height, so only the words tell its rows apart.
+                words = [part.get("content-desc") or part.get("text") for part in node.iter("node")]
+                return " / ".join(filter(None, words)) + " " + node.get("bounds")
         time.sleep(0.5)
     return None
 
@@ -289,15 +295,16 @@ def key(*names):
 
 
 def usage():
-    """Memory, threads and open files of both processes."""
+    """Memory, threads and room for open files of both processes."""
     result = {}
     for process in (PACKAGE, f"{PACKAGE}:session"):
         pid = shell(f"pidof {process}").strip()
         memory = re.search(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {pid}"))
         fields = shell(f"cat /proc/{pid}/stat").rsplit(")", 1)[-1].split()
-        files = shell(f"run-as {PACKAGE} ls /proc/{pid}/fd | wc -l").strip()
+        # The list of files is private. Linux doubles this table when it fills, and never makes it smaller.
+        files = re.search(r"FDSize:\s+(\d+)", shell(f"cat /proc/{pid}/status"))
         result[process] = {"pid": pid, "MB": int(memory[1]) // 1024 if memory else 0,
-                           "threads": int(fields[17]) if len(fields) > 17 else 0, "files": int(files or 0)}
+                           "threads": int(fields[17]) if len(fields) > 17 else 0, "files": int(files[1]) if files else 0}
     return result
 
 
@@ -326,6 +333,7 @@ def check_long_use(tv, check, server, phone, media, plays, film):
             new = after[process]
             label = "session" if process.endswith("session") else "screen"
             check.expect(f"{name}: the {label} process is still the same", old["pid"] == new["pid"], f"{old} > {new}")
+            check.expect(f"{name}: the {label} process was measured", all(new.values()), str(new))
             for what, most in limits.items():
                 check.expect(f"{name}: {what} of the {label} process", new[what] - old[what] <= most,
                              f"{old[what]} > {new[what]}, {most} more at most")
@@ -339,10 +347,10 @@ def check_long_use(tv, check, server, phone, media, plays, film):
     print("     frames of 50 songs:", re.findall(r"(Total frames rendered: \d+|Janky frames: [^\n]+|(?:50|90|99)th percentile: \d+ms)",
                                                 shell(f"dumpsys gfxinfo {PACKAGE}"))[:5], flush=True)
     middle = usage()
-    compare("50 songs", before, middle, {"MB": 40, "threads": 6, "files": 12})
+    compare("50 songs", before, middle, {"MB": 40, "threads": 6, "files": 0})
     films(14)
     songs(3, 73)
-    compare("14 videos", middle, usage(), {"MB": 40, "threads": 8, "files": 16})
+    compare("14 videos", middle, usage(), {"MB": 40, "threads": 8, "files": 0})
 
     # The remote control on the music screen.
     seen = [focused()]
@@ -524,6 +532,11 @@ def main():
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
+    if failures:
+        # Whether the TV itself ran out of sound, or did not get enough processor time.
+        print("\n".join([line[:240] for line in log.splitlines() if re.search(
+            r"underrun|AudioTrack|AudioFlinger|audio_hw|pcm_|Skipped \d+ frames|Davey", line)][-200:]))
+        print("--- app")
     print("\n".join([line for line in log.splitlines() if re.search(
         r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe|concealed=", line)][:600]))
     sys.exit(1 if failures else 0)
