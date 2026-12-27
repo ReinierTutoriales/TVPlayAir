@@ -429,4 +429,6 @@ Reproducido en `FcupRequestsTest` y en el emulador (`check_faults.py --part play
 | La primera respuesta se perdió con el canal | — | Solo la recarga siguiente se pide dos veces. Las demás no se retrasan |
 | Salto en un vídeo en directo | Se ignoraba | Se aplica |
 
-No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCUP response id=` muestra si lo envía: con `id=null` se aplican las reglas de esta tabla, y con un número ninguna de ellas hace falta.
+No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCUP response id=` muestra si lo envía: con `id=null` se aplican la segunda y la tercera fila, y con un número no hacen falta.
+
+**Límite conocido, sin corregir:** sin identificador, si la segunda respuesta a la recarga repetida llega cuando ya ha empezado otra recarga, esa otra recibe la lista anterior (1, 2, 2 en vez de 1, 2, 3). Con identificador no ocurre. `FcupRequestsTest` fija ambos casos. No se añaden más reglas hasta saber con la puerta 43 si el iPhone contesta sin identificador.

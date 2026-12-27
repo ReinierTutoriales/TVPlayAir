@@ -298,4 +298,39 @@ class FcupRequestsTest {
         assertTrue(requests.complete(null, videoUrl, byteArrayOf(1)) { error("Nobody has this data yet") })
         assertArrayEquals(byteArrayOf(1), retry.result.join())
     }
+
+    /**
+     * The list versions that three loads get when the first one was asked twice, and the second answer
+     * to each repeated question arrives after the next load began.
+     */
+    private fun versionsWithLateSecondAnswers(withId: Boolean): List<Int> {
+        val requests = FcupRequests()
+        fun answer(request: FcupRequests.Request, version: Int, askAgain: (FcupRequests.Request) -> Unit = {}) =
+            requests.complete(request.id.takeIf { withId }, videoUrl, byteArrayOf(version.toByte()), askAgain = askAgain)
+
+        val first = requests.askedTwice()
+        answer(first, 1)
+        val second = requests.acquire(1, videoUrl) { true }!!
+        var askedAgain = false
+        answer(first, 1) { askedAgain = true }
+        answer(second, 2)
+        val third = requests.acquire(1, videoUrl) { true }!!
+        if (askedAgain) answer(second, 2)
+        answer(third, 3)
+        return listOf(first, second, third).map { it.result.join().single().toInt() }
+    }
+
+    @Test
+    fun lateSecondAnswersWithIdNeverReachAnotherLoad() {
+        assertEquals(listOf(1, 2, 3), versionsWithLateSecondAnswers(withId = true))
+    }
+
+    /**
+     * A known limit, not the goal, which is 1, 2, 3. Without an id, the second answer to the second load
+     * looks the same as the answer to the third. The list is one version old, never older.
+     */
+    @Test
+    fun knownLimitALateSecondAnswerWithoutIdCanRepeatThePreviousList() {
+        assertEquals(listOf(1, 2, 2), versionsWithLateSecondAnswers(withId = false))
+    }
 }
