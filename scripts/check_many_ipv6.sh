@@ -69,7 +69,7 @@ seen_after_loss() {
 }
 
 # The receiver must come back by itself each time that the TV loses its Wi-Fi.
-for round in 1 2 3; do
+for round in 1 2 3 4 5 6; do
   adb logcat -c
   adb shell "timeout 70 tcpdump -l -ni any -vv udp port 5353" > mdns.txt 2> /dev/null &
   capture=$!

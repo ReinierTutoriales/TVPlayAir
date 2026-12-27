@@ -417,3 +417,16 @@ Fallos reproducidos con secuencias deterministas en `FcupRequestsTest` y `RaopNo
 | El emisor completa el artista o el álbum de la misma canción | Perdía la carátula | Conserva carátula y progreso |
 
 Una respuesta sin identificador se atribuye a la petición más antigua de su URL, es decir, supone que el emisor contesta en orden. Las respuestas con identificador no dependen de eso.
+
+## Canal cortado y vídeos en directo (2026-12-27)
+
+Reproducido en `FcupRequestsTest` y en el emulador (`check_faults.py --part playlists`). Validación en el TV: puerta 43 **pendiente**.
+
+| Situación | Antes | Ahora |
+|---|---|---|
+| El canal se corta con una lista pedida y sin contestar | La carga esperaba hasta 8 s y fallaba | El canal nuevo repite la petición |
+| La petición repetida recibe dos respuestas sin identificador y la segunda llega durante la recarga siguiente | La recarga recibía la lista antigua | Se descarta y se vuelve a pedir la recarga |
+| La primera respuesta se perdió con el canal | — | Solo la recarga siguiente se pide dos veces. Las demás no se retrasan |
+| Salto en un vídeo en directo | Se ignoraba | Se aplica |
+
+No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCUP response id=` muestra si lo envía: con `id=null` se aplican las reglas de esta tabla, y con un número ninguna de ellas hace falta.

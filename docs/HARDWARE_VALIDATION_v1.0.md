@@ -57,3 +57,4 @@ Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 
 | **40. Timeline steps** | One press on the timeline moves 10 seconds, and a held key crosses a film | `PENDING` | |
 | **41. Video after video** | Open five videos in a row from the same app without waiting for each one to load: the TV always plays the last one | `PENDING` | |
 | **42. Fast song changes** | Skip ten songs quickly and seek in some of them: title, cover, time and length always belong to the song that sounds | `PENDING` | |
+| **43. Wi-Fi cut during a video** | Turn the Wi-Fi of the iPhone off for 10 seconds during a video from an app that sends its playlists through the phone, and seek in a live video. Save `adb logcat -s AirPlayDirectHttpServer`: it shows whether the responses have an id | `PENDING` | |

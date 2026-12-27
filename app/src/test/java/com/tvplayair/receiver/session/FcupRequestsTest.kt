@@ -228,4 +228,74 @@ class FcupRequestsTest {
         val otherApp = AirPlayPlaybackEvents.Channel(phone.copy(appleSessionId = "other"), java.net.Socket())
         events.attach(otherApp) { error("Another app does not receive the requests of this one") }
     }
+
+    /** A request that the sender got before the channel closed, and that is repeated on the next one. */
+    private fun FcupRequests.askedTwice(): FcupRequests.Request {
+        reset(1)
+        val request = acquire(1, videoUrl) { true }!!
+        request.markWritten()
+        assertEquals(listOf(request), askAllAgain())
+        return request
+    }
+
+    @Test
+    fun aSecondAnswerWithoutIdNeverCompletesTheNextReload() {
+        val requests = FcupRequests()
+        val first = requests.askedTwice()
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(1)))
+        assertArrayEquals(byteArrayOf(1), first.result.join())
+
+        val reload = requests.acquire(1, videoUrl) { true }!!
+        val repeated = mutableListOf<Int>()
+        assertFalse(requests.complete(null, videoUrl, byteArrayOf(1)) { repeated += it.id })
+        assertFalse(reload.result.isDone)
+        assertEquals(listOf(reload.id), repeated)
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(2), reload.result.join())
+        // The answer to the repeated question has nobody waiting.
+        assertFalse(requests.complete(null, videoUrl, byteArrayOf(2)))
+    }
+
+    @Test
+    fun aLostFirstAnswerWithoutIdDelaysOnlyOneReload() {
+        val requests = FcupRequests()
+        requests.askedTwice()
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(1)))
+
+        // The sender answers each question once from here on, and never the one that was lost.
+        val delays = (2..5).map { version ->
+            val reload = requests.acquire(1, videoUrl) { true }!!
+            var questions = 1
+            while (!requests.complete(null, videoUrl, byteArrayOf(version.toByte())) { questions++ }) {
+                assertTrue("reload $version", questions < 4)
+            }
+            assertArrayEquals(byteArrayOf(version.toByte()), reload.result.join())
+            questions
+        }
+        assertEquals(listOf(2, 1, 1, 1), delays)
+    }
+
+    @Test
+    fun aRequestThatNeverLeftTheQueueIsAskedOnlyOnce() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        requests.acquire(1, videoUrl) { true }!!
+        requests.askAllAgain()
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(1)))
+
+        val reload = requests.acquire(1, videoUrl) { true }!!
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(2)) { error("Nothing was asked twice") })
+        assertArrayEquals(byteArrayOf(2), reload.result.join())
+    }
+
+    @Test
+    fun aSlowAnswerWithoutIdServesTheRetryOfTheSameVideo() {
+        val requests = FcupRequests()
+        requests.reset(1)
+        requests.cancel(requests.acquire(1, videoUrl) { true }!!)
+
+        val retry = requests.acquire(1, videoUrl) { true }!!
+        assertTrue(requests.complete(null, videoUrl, byteArrayOf(1)) { error("Nobody has this data yet") })
+        assertArrayEquals(byteArrayOf(1), retry.result.join())
+    }
 }
