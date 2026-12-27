@@ -149,7 +149,8 @@ def main():
     options.out.mkdir(parents=True, exist_ok=True)
 
     upright = encode(498, 1080, "yellow", 30, 45)
-    wide = encode(1280, 720, "green", 30, 60)
+    # It stays on screen through several checks, and a phone without more pictures looks like a frozen TV.
+    wide = encode(1280, 720, "green", 30, 120)
     screens = [(498, 1080, "yellow"), (1280, 720, "green")]
     if options.part == "picture":
         again = encode(1280, 720, "green", 30, 30, options=("-crf", "28", "-level", "4.2"))
