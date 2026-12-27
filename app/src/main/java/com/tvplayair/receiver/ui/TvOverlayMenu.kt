@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,34 +152,36 @@ fun TvOverlayMenu(
 }
 
 /** Collects quick or held presses and sends one seek when they stop. */
-private class SeekPreview(
+internal class SeekPreview(
     private val telemetry: DirectPlaybackTelemetry,
-    private val pendingSec: Double?,
-    private val onPending: (Double) -> Unit
+    // Not only its value: the next press can come before the screen is drawn again.
+    private val pendingSec: MutableState<Double?>
 ) {
-    val positionSec: Double get() = pendingSec ?: telemetry.positionSec
+    val positionSec: Double get() = pendingSec.value ?: telemetry.positionSec
 
     fun step(direction: Int, repeatCount: Int) {
-        timelineSeekStep(telemetry, direction, pendingSec, repeatCount)?.let(onPending)
+        timelineSeekStep(telemetry, direction, pendingSec.value, repeatCount)?.let(::seekTo)
     }
 
-    fun seekTo(positionSec: Double) = onPending(positionSec)
+    fun seekTo(positionSec: Double) {
+        pendingSec.value = positionSec
+    }
 }
 
 @Composable
 private fun rememberSeekPreview(telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
     // A new duration means another item. Its position must not inherit a pending seek.
     // The window of a live video changes its duration all the time.
-    var pending by remember(telemetry.durationSec.takeIf { telemetry.livePositionSec == null }) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(pending) {
-        val target = pending ?: return@LaunchedEffect
+    val pending = remember(telemetry.durationSec.takeIf { telemetry.livePositionSec == null }) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(pending.value) {
+        val target = pending.value ?: return@LaunchedEffect
         delay(300)
         onSeekTo(target)
         // Keep the target on screen until the player reports its new position.
         delay(1_200)
-        pending = null
+        pending.value = null
     }
-    return SeekPreview(telemetry, pending) { pending = it }
+    return SeekPreview(telemetry, pending)
 }
 
 private val DirectPlaybackTelemetry.hasDuration: Boolean

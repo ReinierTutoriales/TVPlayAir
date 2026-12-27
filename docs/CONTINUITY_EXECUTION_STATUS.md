@@ -428,6 +428,8 @@ Reproducido en `FcupRequestsTest` y en el emulador (`check_faults.py --part play
 | La petición repetida recibe dos respuestas sin identificador y la segunda llega durante la recarga siguiente | La recarga recibía la lista antigua | Se descarta y se vuelve a pedir la recarga |
 | La primera respuesta se perdió con el canal | — | Solo la recarga siguiente se pide dos veces. Las demás no se retrasan |
 | Salto en un vídeo en directo | Se ignoraba | Se aplica |
+| Varias pulsaciones rápidas en la barra del vídeo antes de que la pantalla se redibuje | Solo contaba una | Se suman todas |
+| El emisor salta más allá del final de un directo | Se quedaba en el último instante y se paraba cada 2 s a esperar | Va al punto más reciente que se reproduce sin esperas |
 | La red cambia mientras Android aún comprueba el nombre del servicio | Android 14 podía olvidar `_raop` o `_airplay` sin avisar, y el servicio no volvía a la red | No se retira un registro en curso. Si Android no contesta en 5 s, se registra otra vez |
 
 No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCUP response id=` muestra si lo envía: con `id=null` se aplican la segunda y la tercera fila, y con un número no hacen falta.
