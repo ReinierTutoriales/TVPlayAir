@@ -258,6 +258,8 @@ def check_playlists(tv, check, server, phone, media, plays):
     time.sleep(2)
     after = video.position()
     check.expect("the phone goes back in a live video", before > 9 and after < before - 4, f"{before:.1f}s > {after:.1f}s")
+    # The start of the broadcast moves as fast as the video, so there must be room to go back.
+    video.seek(45)
     time.sleep(8)
     shell("input keyevent KEYCODE_DPAD_DOWN")
     time.sleep(1)
@@ -267,7 +269,7 @@ def check_playlists(tv, check, server, phone, media, plays):
     shell("input keyevent KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT")
     time.sleep(2.5)
     after = video.position()
-    check.expect("the remote control goes back in a live video", after < before - 2, f"{before:.1f}s > {after:.1f}s")
+    check.expect("the remote control goes back in a live video", after < before - 10, f"{before:.1f}s > {after:.1f}s")
     video.end()
 
 

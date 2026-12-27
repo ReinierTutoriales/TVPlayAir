@@ -69,7 +69,7 @@ seen_after_loss() {
 }
 
 # The receiver must come back by itself each time that the TV loses its Wi-Fi.
-for round in 1 2 3 4 5 6; do
+for round in 1 2 3 4 5 6 7 8 9 10; do
   adb logcat -c
   adb shell "timeout 70 tcpdump -l -ni any -vv udp port 5353" > mdns.txt 2> /dev/null &
   capture=$!
@@ -87,6 +87,7 @@ for round in 1 2 3 4 5 6; do
     seen_after_loss "$service"
     report $? "Wi-Fi lost $round times: the TV sees its $service service again"
   done
+  adb logcat -d -s MdnsAdvertiser | grep "does not answer"
   if [ "$failures" != "$before" ]; then
     echo "--- log, Wi-Fi lost $round times"
     adb logcat -d | grep -E "MdnsAdvertiser|NsdService|MdnsDiscovery|MdnsSocket|MdnsInterface|route=network|AndroidRuntime" | cut -c1-240 | head -120
