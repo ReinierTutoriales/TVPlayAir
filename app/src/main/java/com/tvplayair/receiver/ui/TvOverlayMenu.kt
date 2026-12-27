@@ -168,7 +168,8 @@ private class SeekPreview(
 @Composable
 private fun rememberSeekPreview(telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
     // A new duration means another item. Its position must not inherit a pending seek.
-    var pending by remember(telemetry.durationSec) { mutableStateOf<Double?>(null) }
+    // The window of a live video changes its duration all the time.
+    var pending by remember(telemetry.durationSec.takeIf { telemetry.livePositionSec == null }) { mutableStateOf<Double?>(null) }
     LaunchedEffect(pending) {
         val target = pending ?: return@LaunchedEffect
         delay(300)

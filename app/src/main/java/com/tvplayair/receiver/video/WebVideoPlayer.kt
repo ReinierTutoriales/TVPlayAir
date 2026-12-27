@@ -544,10 +544,11 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     private fun applyPendingSeek(exo: Player) {
         val targetMs = pendingSeekPositionMs ?: return
         if (!exo.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return
-        if (!exo.isCurrentMediaItemSeekable || exo.isCurrentMediaItemLive) return
+        if (!exo.isCurrentMediaItemSeekable) return
         val durationMs = exo.duration
         if (durationMs == C.TIME_UNSET || durationMs < 0L) return
         pendingSeekPositionMs = null
+        livePosition.onSeek()
         exo.seekTo(targetMs.coerceAtMost(durationMs))
     }
 
@@ -648,6 +649,11 @@ internal class LivePlaybackPosition {
         val origin = originMs ?: absoluteMs.also { originMs = it }
         lastMs = maxOf(lastMs, absoluteMs - origin)
         return lastMs / 1000.0
+    }
+
+    /** The position never goes back by itself, but a person can go back within the window. */
+    fun onSeek() {
+        lastMs = 0L
     }
 
     fun reset() {

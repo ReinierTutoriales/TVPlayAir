@@ -148,6 +148,8 @@ static void testVideoConsumerRemapInvalidatesStaleWorker() {
         consumer.detach();
         assert(consumer.mapFd(::dup(sharedFd), bytes));
     }
+    // The worker may have run before the first change of buffer, when its epoch was still valid.
+    const uint32_t earlierRestarts = producer.restartRequests();
     const uint32_t packet = 0x1234;
     assert(producer.writePacket(&packet, sizeof(packet), generation) == RingResult::Ok);
     uint32_t value = 0, size = 0;
@@ -157,10 +159,10 @@ static void testVideoConsumerRemapInvalidatesStaleWorker() {
     assert(size == sizeof(packet) && value == packet);
 
     // A stale decoder cannot restart the stream of the current one.
-    assert(producer.restartRequests() == 0);
+    assert(producer.restartRequests() == earlierRestarts);
     assert(producer.writePacket(&packet, sizeof(packet), generation) == RingResult::Ok);
     consumer.requestRestart(consumer.epoch());
-    assert(producer.restartRequests() == 1);
+    assert(producer.restartRequests() == earlierRestarts + 1);
     assert(consumer.readPacket(consumer.epoch(), &value, sizeof(value), &size, generation) == RingResult::Empty);
 
     run.store(false);

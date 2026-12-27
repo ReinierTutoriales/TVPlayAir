@@ -64,6 +64,22 @@ done
 echo "network interface: $link"
 check_visible "normal network"
 
+# The receiver must come back by itself each time that the TV loses its Wi-Fi.
+for round in 1 2 3; do
+  adb logcat -c
+  adb shell svc wifi disable
+  sleep 5
+  adb shell svc wifi enable
+  deadline=$((SECONDS + 60))
+  until [ "$(adb logcat -d -s MdnsAdvertiser | grep -c "Confirmed _\(airplay\|raop\)._tcp")" -ge 2 ] ||
+    [ "$SECONDS" -ge "$deadline" ]; do sleep 1; done
+  for service in _airplay _raop; do
+    adb logcat -d -s MdnsAdvertiser | grep "Confirmed $service._tcp" > /dev/null
+    report $? "Wi-Fi lost $round times: the TV sees its $service service again"
+  done
+done
+adb logcat -d -s MdnsAdvertiser | tail -8
+
 adb shell "for number in \$(seq $addresses); do ip -6 addr add fd00:a11:7:\$number::20/64 dev $link; done"
 sleep 3
 [ "$(adb shell ip -6 addr show dev "$link" | grep -c fd00:a11:7:)" = "$addresses" ]

@@ -62,6 +62,10 @@ internal class FcupRequests {
     @Synchronized
     fun pending(id: Int): Request? = byId[id]
 
+    /** The requests that a closed channel may have lost. The caller sends them again. */
+    @Synchronized
+    fun askAllAgain(): List<Request> = byId.values.toList().onEach(::awaitAnswer)
+
     @Synchronized
     fun fail(id: Int, reason: String): Boolean {
         unanswered.removeAll { it.id == id }

@@ -199,4 +199,33 @@ class FcupRequestsTest {
         assertTrue(request.result.isCancelled)
         assertNull(requests.pending(request.id))
     }
+
+    @Test
+    fun aNewReverseChannelRepeatsTheRequestThatTheOldOneLost() {
+        val events = AirPlayPlaybackEvents()
+        val requests = FcupRequests()
+        val phone = AirPlayPlaybackEvents.SessionKey("phone", "app")
+        fun connect() = AirPlayPlaybackEvents.Channel(phone, java.net.Socket()).also { channel ->
+            events.attach(channel) {
+                requests.askAllAgain().forEach { events.sendFcupRequest(it.url, it.id) }
+            }
+        }
+        fun AirPlayPlaybackEvents.Channel.asked() = this.events.mapNotNull { it.fcupRequestId }
+
+        val first = connect()
+        events.start(phone) { requests.reset(it) }
+        val request = requests.acquire(1, videoUrl) { events.sendFcupRequest(videoUrl, it) }!!
+        assertEquals(listOf(request.id), first.asked())
+        events.detach(first)
+
+        val second = connect()
+        assertEquals(listOf(request.id), second.asked())
+        assertTrue(requests.complete(request.id, videoUrl, byteArrayOf(1)))
+        // The answer to the lost question can still arrive.
+        assertFalse(requests.complete(request.id, videoUrl, byteArrayOf(2)))
+        assertArrayEquals(byteArrayOf(1), request.result.join())
+
+        val otherApp = AirPlayPlaybackEvents.Channel(phone.copy(appleSessionId = "other"), java.net.Socket())
+        events.attach(otherApp) { error("Another app does not receive the requests of this one") }
+    }
 }
