@@ -88,6 +88,7 @@ class MirrorTv(Tv):
     def __init__(self, *arguments):
         self.numbers = []
         self.copies = []
+        self.damage = []
         super().__init__(*arguments)
 
     def _watch(self):
@@ -128,9 +129,11 @@ class MirrorTv(Tv):
                 middle, center = (top + bottom) // 2, (left + right) // 2
                 value = shown[middle - 4:middle + 4, center - 4:center + 4].mean()
                 if 70 < value < 185:
+                    self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}"))
                     return "damaged", None
                 rows[row] |= int(value > 128) << bit
             if rows[0] ^ rows[1] != 2**BITS - 1:
+                self.damage.append((time.monotonic(), f"the number is {rows[0]:b} and its copy {rows[1]:b}"))
                 return "damaged", None
             return "mirror", rows[0]
         return None, None
@@ -185,6 +188,11 @@ def main():
         began = time.monotonic()
         check.step(name, recorded, "mirror", sound, within=within, hold=hold)
         phone_mirror = session["mirror"]
+        # A slow computer needs up to 3 s for one screenshot, and without several there is nothing to measure.
+        deadline = time.monotonic() + 15
+        while (sum(at >= began + within for at, *_ in list(tv.numbers)) < 4 and time.monotonic() < deadline
+               and not phone_mirror.error):
+            time.sleep(0.1)
         phases.append((name, began, began + within, time.monotonic() - 0.3, dict(phone_mirror.shown), lag, still,
                        phone_mirror.blocked, phone_mirror.error))
         phone_mirror.error = None
@@ -315,6 +323,9 @@ def main():
                 f"phone held back {blocked:.1f}s")
         good = lags and not damaged and not error and (still_picture or (middle <= lag and frozen < 1.0))
         check.expect(f"{name}: the picture follows the phone", good, f"{text}{' ' + error if error else ''}")
+        for at, what in tv.damage:
+            if began <= at < end_at:
+                print(f"{name}: damaged {at - began:.1f}s after it began, {what}")
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
