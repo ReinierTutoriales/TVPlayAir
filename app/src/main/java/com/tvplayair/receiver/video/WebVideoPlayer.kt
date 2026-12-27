@@ -139,6 +139,14 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             reportVideoSize(id, videoSize)
         }
 
+        /** The TV played all the sound that it had. A gap without this line did not start in the app. */
+        override fun onAudioUnderrun(
+            eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long
+        ) {
+            Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=${playbackIdFor(eventTime) ?: "-"} " +
+                "event=audio_underrun bufferMs=$bufferSizeMs sinceLastFeedMs=$elapsedSinceLastFeedMs")
+        }
+
         override fun onLoadError(
             eventTime: AnalyticsListener.EventTime,
             loadEventInfo: LoadEventInfo,

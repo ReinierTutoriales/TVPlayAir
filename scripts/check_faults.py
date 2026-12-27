@@ -537,7 +537,7 @@ def main():
     if failures:
         # Whether the TV itself ran out of sound, or did not get enough processor time.
         print("\n".join([line[:240] for line in log.splitlines() if re.search(
-            r"underrun|AudioTrack|AudioFlinger|audio_hw|pcm_|Skipped \d+ frames|Davey", line)][-200:]))
+            r"underrun|AudioTrack|audio_hw|pcm_|Skipped \d+ frames|Davey|throttle time\(\d{3}", line)][-200:]))
         print("--- app")
     print("\n".join([line for line in log.splitlines() if re.search(
         r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe|concealed=", line)][:600]))
