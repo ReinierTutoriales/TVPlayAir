@@ -126,11 +126,15 @@ class MirrorTv(Tv):
             if edge.max() < 100 or np.abs(edge / edge.max() - expected / expected.max()).max() > 0.2:
                 continue
             rows = [0, 0]
+            values = [shown[(top + bottom) // 2 - 4:(top + bottom) // 2 + 4,
+                            (left + right) // 2 - 4:(left + right) // 2 + 4].mean()
+                      for _, _, (left, top, right, bottom) in bit_boxes(wide, high)]
             for bit, row, (left, top, right, bottom) in bit_boxes(wide, high):
                 middle, center = (top + bottom) // 2, (left + right) // 2
                 value = shown[middle - 4:middle + 4, center - 4:center + 4].mean()
                 if 70 < value < 185:
-                    self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}"))
+                    self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}, "
+                                                          f"edge {edge.round()}, all {np.round(values).astype(int)}"))
                     return "damaged", None
                 rows[row] |= int(value > 128) << bit
             if rows[0] ^ rows[1] != 2**BITS - 1:
@@ -174,6 +178,9 @@ def main():
     adb("root")
     adb("wait-for-device")
     install(options.apk)
+    # Android fades a window in and out, and a screenshot of that looks like a damaged picture.
+    shell("settings put global window_animation_scale 0")
+    shell("settings put global transition_animation_scale 0")
     phone = connect_phone(apps)
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(12)
