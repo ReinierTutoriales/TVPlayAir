@@ -49,3 +49,16 @@ class MirrorFrameGate {
         if ((flags and FLAG_CODEC_CONFIG) == 0 && (flags and FLAG_KEY_FRAME) != 0) awaitingIdr = false
     }
 }
+
+/** The transport preserves the local arrival time when it sends a key frame and its history again. */
+internal class MirrorReplay {
+    private var newestArrivalNs = 0L
+
+    fun decodeOnly(arrivalNs: Long, flags: Int): Boolean {
+        if (arrivalNs <= 0 || flags and MirrorFrameGate.FLAG_CODEC_CONFIG != 0) return false
+        // The last picture may be all that a stationary phone will send.
+        val replay = arrivalNs < newestArrivalNs && flags and MirrorFrameGate.FLAG_FOLLOWED != 0
+        newestArrivalNs = maxOf(newestArrivalNs, arrivalNs)
+        return replay
+    }
+}

@@ -320,6 +320,7 @@ class MirrorDecoder(
         val bufferInfo = MediaCodec.BufferInfo()
         val frameClock = MirrorFrameClock(audioClockOffsetNs)
         val inDecoder = PicturesInDecoder()
+        val replay = MirrorReplay()
         val generation = run.stream.generation
         var activeCodec = codec
         var lastFailedCodec: String? = null
@@ -479,9 +480,11 @@ class MirrorDecoder(
                     // Identical SPS/PPS already configured on activeCodec; skip duplicate re-config buffer.
                     continue
                 }
-            } else if (!run.withoutScreen) {
-                run.stats.onReceived(payloadSize)
             }
+
+            val decodeOnly = replay.decodeOnly(arrivalNs, flags)
+            val picture = flags and MirrorFrameGate.FLAG_CODEC_CONFIG == 0
+            if (picture && !decodeOnly && !run.withoutScreen) run.stats.onReceived(payloadSize)
 
             if (!frameGate.shouldSubmitFrame(flags)) {
                 continue
@@ -507,7 +510,7 @@ class MirrorDecoder(
             }
             val currentCodec = activeCodec ?: continue
 
-            val showAtNs = frameClock.showAtNs(ptsUs, arrivalNs)
+            val showAtNs = if (decodeOnly) null else frameClock.showAtNs(ptsUs, arrivalNs)
             var inputIndex = -1
             val inputBuffer = try {
                 if (showAtNs != null && showAtNs - System.nanoTime() <= MirrorFrameClock.MAX_WAIT_NS) {
@@ -547,17 +550,21 @@ class MirrorDecoder(
             inputBuffer.put(packetBuffer)
             packetBuffer.limit(packetBuffer.capacity())
 
-            if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) == 0) inDecoder.add(
+            // Android 14 can rebuild decoder references without allocating output for the old pictures.
+            var codecFlags = 0
+            if (decodeOnly && Build.VERSION.SDK_INT >= 34) {
+                codecFlags = MediaCodec.BUFFER_FLAG_DECODE_ONLY
+            } else if (picture) inDecoder.add(
                 ptsUs, PicturesInDecoder.Picture(
                     queuedNs = System.nanoTime(),
                     showAtNs = showAtNs,
+                    decodeOnly = decodeOnly,
                     // The decoder needs an old picture, but the person does not. The newest one is always shown.
                     outdated = (flags and MirrorFrameGate.FLAG_FOLLOWED) != 0 &&
                         System.nanoTime() - (showAtNs ?: arrivalNs) > OUTDATED_NS
                 )
             )
-            var codecFlags = 0
-            if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) != 0) {
+            if (!picture) {
                 codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
             }
             if ((flags and MirrorFrameGate.FLAG_KEY_FRAME) != 0) {
@@ -567,7 +574,7 @@ class MirrorDecoder(
             try {
                 currentCodec.queueInputBuffer(inputIndex, 0, payloadSize, ptsUs, codecFlags)
                 frameGate.onFrameSubmitted(flags)
-                if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) == 0) outputWatchdog.onFrameQueued()
+                if (picture && !decodeOnly) outputWatchdog.onFrameQueued()
             } catch (error: IllegalStateException) {
                 recover(currentCodec, "queue_input", error)
             }
@@ -601,6 +608,10 @@ class MirrorDecoder(
                     continue
                 }
                 val picture = inDecoder.remove(bufferInfo.presentationTimeUs)
+                if (picture?.decodeOnly == true) {
+                    finish(outIndex, show = false)
+                    continue
+                }
                 val nowNs = System.nanoTime()
                 if (picture != null) {
                     frameClock.onDecoded(nowNs - picture.queuedNs, nowNs)
@@ -659,7 +670,7 @@ class MirrorDecoder(
 
 /** What the decoder does not return with its finished pictures. */
 private class PicturesInDecoder {
-    class Picture(val queuedNs: Long, val showAtNs: Long?, val outdated: Boolean)
+    class Picture(val queuedNs: Long, val showAtNs: Long?, val decodeOnly: Boolean, val outdated: Boolean)
 
     // A decoder that drops pictures must not fill the memory.
     private val pictures = object : LinkedHashMap<Long, Picture>() {

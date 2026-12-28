@@ -236,4 +236,26 @@ class MirrorFrameGateTest {
         assertFalse(canKeepMirrorDecoder("AFTKM"))
         assertTrue(canKeepMirrorDecoder("onn 4K"))
     }
+
+    @Test
+    fun replayRebuildsReferencesWithoutShowingThePastAgain() {
+        val replay = MirrorReplay()
+        val followed = MirrorFrameGate.FLAG_FOLLOWED
+        for (arrival in 1L..600L) assertFalse(replay.decodeOnly(arrival, followed))
+        repeat(2) {
+            assertTrue(replay.decodeOnly(1, followed or MirrorFrameGate.FLAG_KEY_FRAME))
+            for (arrival in 2L..599L) assertTrue(replay.decodeOnly(arrival, followed))
+        }
+        assertFalse(replay.decodeOnly(600, 0))
+        assertFalse(replay.decodeOnly(601, followed))
+    }
+
+    @Test
+    fun neverSuppressAStillScreenOrGuessWhenArrivalIsMissing() {
+        val replay = MirrorReplay()
+        assertFalse(replay.decodeOnly(500, 0))
+        assertFalse(replay.decodeOnly(0, MirrorFrameGate.FLAG_FOLLOWED))
+        assertFalse(replay.decodeOnly(100, 0))
+        assertFalse(replay.decodeOnly(500, MirrorFrameGate.FLAG_FOLLOWED))
+    }
 }
