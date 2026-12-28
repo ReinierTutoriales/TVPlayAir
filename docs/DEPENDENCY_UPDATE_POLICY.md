@@ -60,7 +60,7 @@ Excepciones, por revisar en la próxima actualización:
 
 - TV Material 1.1.0 es la última publicada. [Notas de versiones](https://developer.android.com/jetpack/androidx/releases/tv)
 - Media3 usa una candidata (rc02, 2026-12-21). Las notas de la rama `main` fechan la estable el 2027-01-06. Pasar a ella entonces.
-- CMake 4.1.2 se mantiene. No se comprobó si el SDK ofrece una versión posterior.
+- CMake 4.4.5 y la plataforma 37.2 se adoptaron el 2026-12-28, ambas estables en el SDK. `targetSdk` no cambia.
 - No se revisaron las CVE de las dependencias transitivas.
 
 ### Ramas de desarrollo revisadas el 2026-12-24

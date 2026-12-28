@@ -68,5 +68,5 @@ La duplicación de pantalla está activada, a 1080p por defecto. El iPhone enví
 ## Requisitos
 
 - minSdk 29, targetSdk 35
-- NDK 30.0.16248370, CMake 4.1.2
+- NDK 30.0.16248370, CMake 4.4.5
 - Kotlin DSL, Jetpack Compose for TV, Media3, Oboe
