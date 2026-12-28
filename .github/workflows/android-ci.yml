@@ -71,6 +71,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.5.0
       - name: Verify Android dependencies, JVM tests, lint, native build and debug APK
         run: ./gradlew --no-daemon :app:checkDebugAarMetadata :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug
+      - name: Build the APK that is signed for distribution
+        run: ./gradlew --no-daemon :app:assembleRelease
       - name: Report lint errors on failure
         if: failure()
         run: |
