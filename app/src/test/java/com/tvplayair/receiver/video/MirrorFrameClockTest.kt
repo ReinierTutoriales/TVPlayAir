@@ -88,4 +88,22 @@ class MirrorFrameClockTest {
         clock.onDecoded(900 * ms, 2L)
         assertEquals(before + 50 * ms, clock.leadNs)
     }
+
+    @Test
+    fun losingSoundDoesNotLeaveThePictureWaitingForSeconds() {
+        val offset = 10_000 * ms - phoneStartUs * 1_000 + 780 * ms
+        var sound = offset
+        val clock = MirrorFrameClock { sound }
+        clock.showAtNs(phoneStartUs, 10_000 * ms)
+        sound = Long.MIN_VALUE
+        var previous = 0L
+        for (index in 1..120) {
+            val arrival = 10_000 * ms + index * 16_667_000L
+            val shown = checkNotNull(clock.showAtNs(phoneStartUs + index * 16_667L, arrival))
+            assertTrue(shown > previous)
+            if (index <= 12) assertTrue(shown - arrival >= 750 * ms)
+            if (index == 120) assertTrue(shown - arrival <= MirrorFrameClock.MAX_DELAY_NS)
+            previous = shown
+        }
+    }
 }
