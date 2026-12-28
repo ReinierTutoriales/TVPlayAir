@@ -4,6 +4,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import com.tvplayair.receiver.video.DirectPlaybackRecovery.Action
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectPlaybackRecoveryTest {
@@ -80,5 +82,19 @@ class DirectPlaybackRecoveryTest {
     fun failedH264IsNotRetriedWithH264() {
         assertEquals(Action.GIVE_UP,
             recovery.next(PlaybackException.ERROR_CODE_DECODING_FAILED, MimeTypes.VIDEO_H264))
+    }
+
+    @Test
+    fun decoderThatFailsWhileItStopsIsOpenedAgain() {
+        fun thrownIn(className: String) = IllegalStateException().apply {
+            stackTrace = arrayOf(StackTraceElement(className, "native_stop", null, -2))
+        }
+        val code = PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
+        assertTrue(isCodecStateError(RuntimeException(thrownIn("android.media.MediaCodec"))))
+        assertFalse(isCodecStateError(thrownIn("com.example.Player")))
+        repeat(3) { assertEquals(Action.PREPARE, recovery.next(code, codecStateError = true)) }
+        assertEquals(Action.GIVE_UP, recovery.next(code, codecStateError = true))
+        recovery.reset()
+        assertEquals(Action.GIVE_UP, recovery.next(code))
     }
 }

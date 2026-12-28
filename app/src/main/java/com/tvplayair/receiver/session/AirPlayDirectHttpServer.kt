@@ -5,6 +5,7 @@ import android.util.Log
 import com.tvplayair.receiver.diagnostics.FCUP_REQUEST_HEADER
 import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
+import com.tvplayair.receiver.video.resolveHlsReference
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -13,7 +14,6 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -552,9 +552,6 @@ class AirPlayDirectHttpServer(
         return null
     }
 
-    private fun resolveRelativeFcupUri(baseUrl: String, ref: String): String =
-        runCatching { URI(baseUrl).resolve(ref.trim()).toString() }.getOrDefault(ref.trim())
-
     private fun expandYtCondensedM3u8(m3u8Text: String): String {
         if (!m3u8Text.contains("#YT-EXT-CONDENSED-")) return m3u8Text
         var baseUri: String? = null
@@ -599,7 +596,7 @@ class AirPlayDirectHttpServer(
     }
 
     private fun rewriteM3u8EntryUrl(baseUrl: String, rawUri: String, playbackId: Long): String {
-        val resolved = resolveRelativeFcupUri(baseUrl, rawUri)
+        val resolved = resolveHlsReference(baseUrl, rawUri)
         return if (resolved.startsWith("http://", ignoreCase = true) ||
             resolved.startsWith("https://", ignoreCase = true)
         ) {
