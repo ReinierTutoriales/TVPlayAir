@@ -9,11 +9,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MirrorStreamTest {
-    private var now = 0L
-    private val stream = MirrorStream(maxBytes = 100) { now }
+    private val stream = MirrorStream(maxBytes = 100) { 0L }
 
     private fun frame(size: Int, key: Boolean = false) =
-        MirrorFrame(ByteArray(size), 0L, 1, false, key, now)
+        MirrorFrame(ByteArray(size), 0L, 1, false, key)
 
     private fun add(frame: MirrorFrame) = frame.also { assertTrue(stream.offer(it) { true }) }
 
@@ -54,11 +53,10 @@ class MirrorStreamTest {
     }
 
     @Test
-    fun onlyTheNewestOfTheOldPicturesIsShown() {
+    fun everyPictureSaysWhetherANewerOneWaits() {
         repeat(3) { add(frame(10, key = it == 0)) }
-        now = 1_000
-        val shown = List(3) { stream.peek(1)!!.also { next -> stream.advance(next.frame) }.outdated }
-        assertEquals(listOf(true, true, false), shown)
+        val followed = List(3) { stream.peek(1)!!.also { next -> stream.advance(next.frame) }.followed }
+        assertEquals(listOf(true, true, false), followed)
     }
 
     @Test

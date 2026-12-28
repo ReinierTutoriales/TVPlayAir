@@ -95,6 +95,10 @@ void OboeConsumer::setMuted(bool muted) {
     pipeline_.setMuted(muted);
 }
 
+void OboeConsumer::setLive(bool live) {
+    pipeline_.setLive(live);
+}
+
 void OboeConsumer::setDucked(bool ducked) {
     pipeline_.setDucked(ducked);
 }
@@ -237,7 +241,9 @@ int64_t OboeConsumer::senderClockOffsetNs() {
         hardwareFrame < 0 || hardwareNs <= 0 || generation != pipeline_.generationId()) return INT64_MIN;
     const int64_t frames = frame - hardwareFrame;
     if (frames < -kAudioSampleRate / 2 || frames > kAudioSampleRate / 2) return INT64_MIN;
-    return hardwareNs + frames * INT64_C(1000000000) / kAudioSampleRate - senderTimeUs * 1000;
+    // The offset of the settings moves the sound against the picture, so the picture must not follow it.
+    return hardwareNs + frames * INT64_C(1000000000) / kAudioSampleRate - senderTimeUs * 1000 -
+        static_cast<int64_t>(pipeline_.targetOffsetMs()) * 1000000;
 }
 
 void OboeConsumer::onErrorBeforeClose(oboe::AudioStream* /* oboeStream */, oboe::Result error) {
@@ -325,6 +331,12 @@ JNIEXPORT void JNICALL
 Java_com_tvplayair_receiver_audio_OboeAudioConsumer_nativeSetDucked(
     JNIEnv*, jobject, jboolean ducked) {
     tvplayair::oboeConsumer().setDucked(ducked == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tvplayair_receiver_audio_OboeAudioConsumer_nativeSetLive(
+    JNIEnv*, jobject, jboolean live) {
+    tvplayair::oboeConsumer().setLive(live == JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL

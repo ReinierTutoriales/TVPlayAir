@@ -228,6 +228,9 @@ private fun settingsGroups(
                 title = R.string.settings_network,
                 detail = state.network ?: stringResource(R.string.standby_no_network)
             ),
+            state.lastMirror?.takeIf { SCREEN_MIRRORING_ENABLED }?.let { mirror ->
+                SettingsItem(icon = R.drawable.ic_tv_resolution, title = R.string.settings_last_mirror, detail = mirror)
+            },
             state.lastReceiverExit?.let { exit ->
                 SettingsItem(icon = R.drawable.ic_tv_power, title = R.string.settings_last_exit, detail = exit)
             }

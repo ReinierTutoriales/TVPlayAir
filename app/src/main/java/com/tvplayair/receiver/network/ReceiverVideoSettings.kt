@@ -19,9 +19,20 @@ internal data class ReceiverVideoSettings(val resolution: ResolutionPreset, val 
             val preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             val saved = preferences.getString(RESOLUTION, null)
             val resolution = ResolutionPreset.entries.firstOrNull { it.name == saved }
-                ?: ResolutionPreset.FHD_1080P
+                ?: ResolutionPreset.UHD_4K
             return ReceiverVideoSettings(resolution, preferences.getBoolean(HEVC, true))
         }
+    }
+
+    /** The last mirroring as the settings show it, so that a photo of the TV is enough to study a problem. */
+    object LastMirror {
+        private const val LAST_MIRROR = "last_mirror"
+
+        fun read(context: Context): String? =
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(LAST_MIRROR, null)
+
+        fun save(context: Context, summary: String) =
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(LAST_MIRROR, summary).apply()
     }
 
     // The presentation process is the sole writer. :session reads only at startup

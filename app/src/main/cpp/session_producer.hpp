@@ -29,7 +29,8 @@ public:
         bool isHevc,
         bool isLengthPrefixed,
         uint32_t generationId,
-        uint32_t extraFlags = 0u) {
+        uint32_t extraFlags = 0u,
+        int64_t arrivalUs = 0) {
         if (!data || size == 0) return RingResult::Invalid;
         if (videoRing.isFull()) return RingResult::Full;
 
@@ -63,6 +64,7 @@ public:
         header.ptsUs = ptsUs;
         header.flags = detectedFlags | extraFlags;
         header.payloadSize = static_cast<uint32_t>(annexBSize);
+        header.arrivalUs = arrivalUs;
         std::memcpy(videoStaging_.data(), &header, sizeof(header));
 
         return videoRing.writePacket(

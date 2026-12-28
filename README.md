@@ -59,7 +59,7 @@ La ejecución verifica la firma y compara el SHA-256 del certificado antes de ad
 | DACP obligatorio | USB CDC-NCM |
 | | Emparejamiento HomeKit persistente |
 
-La duplicación de pantalla está activada, a 1080p por defecto. El iPhone envía una sola imagen completa al empezar y al girar; después solo envía cambios. Por eso el receptor no descarta ninguna imagen comprimida y guarda las recibidas desde la última completa, para rehacer el decodificador sin esperar otra. `scripts/check_mirroring.py` lo mide con un iPhone simulado. Se desactiva con `SCREEN_MIRRORING_ENABLED` en `MdnsAdvertiser.kt`.
+La duplicación de pantalla está activada. La app pide 4K con HEVC si la pantalla y el decodificador lo declaran, y si no, 1080p; se puede limitar en Ajustes. Las imágenes se muestran al ritmo del iPhone y junto a su sonido, no al llegar por la red. El iPhone envía una sola imagen completa al empezar y al girar; después solo envía cambios. Por eso el receptor no descarta ninguna imagen comprimida y guarda las recibidas desde la última completa, para rehacer el decodificador sin esperar otra. `scripts/check_mirroring.py` lo mide con un iPhone simulado. Se desactiva con `SCREEN_MIRRORING_ENABLED` en `MdnsAdvertiser.kt`.
 
 ## Arquitectura (3 capas)
 

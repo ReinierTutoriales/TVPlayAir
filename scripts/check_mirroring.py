@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mirrors the screen of a simulated iPhone and checks what an Android TV emulator shows and plays.
 
-Usage: check_mirroring.py app.apk output-directory --sound tv.wav --part picture|changes
+Usage: check_mirroring.py app.apk output-directory --sound tv.wav --part picture|changes|rhythm
 Start the emulator as check_app_switching.py describes. Needs ffmpeg with libx264.
 Every picture carries its own number twice, once inverted. A screenshot therefore tells how late the TV
 shows a picture, and a number that contradicts its copy proves that the picture is damaged.
@@ -84,6 +84,7 @@ def encode(width, height, color, rate, seconds, noise=False, options=()):
 class MirrorTv(Tv):
     """Also reads the number of each picture of the phone."""
     screens = ()
+    rest = 0.05
 
     def __init__(self, *arguments):
         self.numbers = []
@@ -112,7 +113,7 @@ class MirrorTv(Tv):
                 name = self._picture(frame[y:y + 8, x:x + 8, :3].reshape(-1, 3).mean(axis=0))
             self.pictures.append((at, name))
             self.numbers.append((at, name, number))
-            time.sleep(0.05)
+            time.sleep(self.rest)
 
     def _mirror(self, frame):
         for width, height, color in self.screens:
@@ -144,7 +145,7 @@ def main():
     parser.add_argument("apk")
     parser.add_argument("out", type=Path)
     parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
-    parser.add_argument("--part", choices=("picture", "changes"), required=True)
+    parser.add_argument("--part", choices=("picture", "changes", "rhythm"), required=True)
     options = parser.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
 
@@ -156,6 +157,9 @@ def main():
         again = encode(1280, 720, "green", 30, 30, options=("-crf", "28", "-level", "4.2"))
         heavy = encode(1920, 1080, "magenta", 30, 20, noise=True, options=("-crf", "14"))
         screens.append((1920, 1080, "magenta"))
+    elif options.part == "rhythm":
+        # The emulator shows only a part of these pictures, so the report judges their sound and not their rhythm.
+        fast = encode(640, 360, "green", 60, 65)
     else:
         media = options.out / "media"
         make_media(media)
@@ -240,6 +244,25 @@ def main():
         time.sleep(5)
         shell(f"am start -W -n {PACKAGE}/.MainActivity")
 
+    def uneven(screen, sound=False):
+        def action():
+            start(screen, sound)()
+            session["mirror"].uneven = True
+        return action
+
+    def one_video_after_another():
+        """Upright and wide videos in turn, each with a short silence before its sound."""
+        for turn in range(6):
+            session["mirror"].sound.packets = None
+            session["mirror"].show(wide if turn % 2 else upright)
+            time.sleep(0.4)
+            session["mirror"].sound.tone(phone_sound.hz)
+            time.sleep(1.6)
+
+    def rhythm(name, action, sound=None):
+        shell(f"log -t TVPlayAirDiag 'part={name}'")
+        mirror(name, action, within=6, hold=26, sound=sound)
+
     def still():
         time.sleep(1)
         session["mirror"].hold()
@@ -261,6 +284,21 @@ def main():
             mirror("the phone opens the picture connection again",
                    lambda: (session["mirror"].reconnect(), session["mirror"].show(upright)), within=5)
             end("the phone disappears", teardown=False, sound=None, within=9)
+        elif options.part == "rhythm":
+            tv.rest = 2.0  # Taking a screenshot stops the emulator for a moment.
+            rhythm("uneven Wi-Fi at 60 fps", uneven(fast))
+            end("the first mirroring ends", sound=None)
+            rhythm("uneven Wi-Fi at 60 fps with sound", uneven(fast, sound=True), sound="phone")
+            tv.rest = 0.05
+            rhythm("uneven Wi-Fi at 30 fps with sound", show(upright), sound="phone")
+            before = time.monotonic()
+            shell("log -t TVPlayAirDiag 'part=one video after another'")
+            mirror("one video after another", one_video_after_another, within=15, hold=24, sound="phone")
+            black = sum(before <= at < before + 12.5 and name == "standby" for at, name in tv.pictures)
+            check.expect("one video after another: no black screen between them", black == 0, f"{black} black pictures")
+            end("the second mirroring ends", sound=None)
+            rhythm("even Wi-Fi at 30 fps with sound", start(wide, sound=True), sound="phone")
+            end("the third mirroring ends", sound=None)
         else:
             mirror("mirroring starts with sound", start(wide, sound=True), sound="phone", hold=14)
             mirror("the phone turns with sound", show(upright), sound="phone")
@@ -327,6 +365,22 @@ def main():
         for at, what in tv.damage:
             if began <= at < end_at:
                 print(f"{name}: damaged {at - began:.1f}s after it began, {what}")
+    if options.part == "rhythm":
+        part = None
+        paces = {}
+        for line in (options.out / "logcat.txt").read_text(errors="replace").splitlines():
+            if "part=" in line:
+                part = line.split("part=")[1].strip()
+            elif "event=pace" in line and part:
+                paces.setdefault(part, []).append(dict(re.findall(r"(\w+)=(-?\d+)", line)))
+        for part in ("uneven Wi-Fi at 60 fps with sound", "uneven Wi-Fi at 30 fps with sound", "even Wi-Fi at 30 fps with sound"):
+            # The first reports include the start of the sound.
+            last = paces.get(part, [])[2:]
+            good = len(last) >= 2 and all(
+                ("60" in part or (int(pace["fps"]) >= 27 and int(pace["jitterMs"]) <= 25))
+                and abs(int(pace.get("behindSoundMs", 999))) <= 100
+                for pace in last[-2:])
+            check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last[-2:]))
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")

@@ -19,13 +19,14 @@ internal const val MIRROR_HOLD_MS = 1_500L
 
 data class TvOverlayState(
     val visible: Boolean = false,
-    val resolutionPreset: ResolutionPreset = ResolutionPreset.FHD_1080P,
+    val resolutionPreset: ResolutionPreset = ResolutionPreset.UHD_4K,
     val hevcEnabled: Boolean = true,
     val autoOpenVisual: Boolean = false,
     val overlayAccessGranted: Boolean = false,
     val notificationsEnabled: Boolean = false,
     val backgroundAccessGranted: Boolean = false,
     val lastReceiverExit: String? = null,
+    val lastMirror: String? = null,
     val network: String? = null,
     val autoStartReceiver: Boolean = true,
     val audioOffsetMs: Int = 0,

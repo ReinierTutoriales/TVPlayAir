@@ -29,7 +29,8 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeWriteVideoFrame(
     jboolean isHevc,
     jboolean isLengthPrefixed,
     jint generationId,
-    jint extraFlags) {
+    jint extraFlags,
+    jlong arrivalUs) {
     if (!directBuffer || size <= 0) return -1;
     auto* src = static_cast<const uint8_t*>(env->GetDirectBufferAddress(directBuffer));
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
@@ -44,7 +45,8 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeWriteVideoFrame(
         isHevc == JNI_TRUE,
         isLengthPrefixed == JNI_TRUE,
         static_cast<uint32_t>(generationId),
-        static_cast<uint32_t>(extraFlags));
+        static_cast<uint32_t>(extraFlags),
+        static_cast<int64_t>(arrivalUs));
     return static_cast<jint>(res);
 }
 

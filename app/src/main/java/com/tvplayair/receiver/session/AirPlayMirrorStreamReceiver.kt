@@ -474,7 +474,7 @@ class AirPlayMirrorStreamReceiver(
                         }
                         val frame = MirrorFrame(
                             newParameters?.let { it + units } ?: units,
-                            header.ptsUs, picture.generation, hevc, MirrorStream.isKeyFrame(units, hevc), nowMs
+                            header.ptsUs, picture.generation, hevc, MirrorStream.isKeyFrame(units, hevc), System.nanoTime()
                         )
                         newParameters = null
                         if (!stream.offer(frame) { running.get() && !sock.isClosed }) {
@@ -557,7 +557,8 @@ class AirPlayMirrorStreamReceiver(
                 isHevc = frame.hevc,
                 isLengthPrefixed = true,
                 generationId = frame.generation,
-                extraFlags = if (next.outdated) MirrorFrameGate.FLAG_OUTDATED else 0
+                extraFlags = if (next.followed) MirrorFrameGate.FLAG_FOLLOWED else 0,
+                arrivalUs = frame.receivedNs / 1_000L
             )) {
                 NativeSharedMemory.VIDEO_WRITE_OK -> stream.advance(frame)
                 NativeSharedMemory.VIDEO_WRITE_FULL -> Thread.sleep(2L)

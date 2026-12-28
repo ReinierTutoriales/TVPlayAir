@@ -58,3 +58,5 @@ Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 
 | **41. Video after video** | Open five videos in a row from the same app without waiting for each one to load: the TV always plays the last one | `PENDING` | |
 | **42. Fast song changes** | Skip ten songs quickly and seek in some of them: title, cover, time and length always belong to the song that sounds | `PENDING` | |
 | **43. Wi-Fi cut during a video** | Turn the Wi-Fi of the iPhone off for 10 seconds during a video from an app that sends its playlists through the phone, and seek in a live video. Save `adb logcat -s AirPlayDirectHttpServer`: it shows whether the responses have an id | `PENDING` | |
+| **44. Mirrored film** | Mirror a film with sound for 5 minutes: no jumps, lips match the voice. Then photograph Settings → Status → Last mirroring | `PENDING` | |
+| **45. Video after video while mirroring** | Swipe through ten videos of an app and turn the phone during three of them: no black screen between them, and the sound returns with the picture | `PENDING` | |

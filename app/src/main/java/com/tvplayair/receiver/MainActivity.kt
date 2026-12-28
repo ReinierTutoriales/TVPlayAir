@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private var mirrorGeneration: Int? = null
     private var directAspectRatio: Double? = null
     private var mirrorAspectRatio: Double? = null
+    private var nextMirrorSize: Pair<Int, Int>? = null
     private var directPlaybackId = 0L
     private var directStartupTimeout: Runnable? = null
     private var mirrorSurfaceTimeout: Runnable? = null
@@ -158,6 +159,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             receiverName = identityStore.readServiceName(),
             resolutionPreset = videoSettings.resolution,
             hevcEnabled = videoSettings.hevcEnabled,
+            lastMirror = ReceiverVideoSettings.LastMirror.read(this),
             audioOffsetMs = audioConsumer.getAudioOffsetMs(),
             projectionHome = isProjectionHomeIntent(intent),
             autoStartReceiver = BootReceiver.isAutoStartEnabled(this),
@@ -235,7 +237,12 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             audioClockOffsetNs = audioConsumer::senderClockOffsetNs,
             onVideoSizeChanged = ::updateMirrorSurfaceAspectRatio,
             onFirstFrameRendered = {
+                applyNextMirrorSize()
                 if (!destroyingView && presentationCoordinator.onMirrorFrameRendered()) syncPresentationState()
+            },
+            onReport = { summary ->
+                overlayState = overlayState.copy(lastMirror = summary)
+                ReceiverVideoSettings.LastMirror.save(this, summary)
             },
             onRecovering = {
                 if (!destroyingView && presentationCoordinator.onMirrorRecovering()) syncPresentationState()
@@ -353,7 +360,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 codecConfig: ByteArray,
                 opensProjection: Boolean
             ) {
-                updateMirrorSurfaceAspectRatio(width, height)
+                nextMirrorSize = width to height
+                if (presentationCoordinator.state != PresentationState.MIRROR_ACTIVE) applyNextMirrorSize()
                 val reconfigured = mirrorDecoder.updateConfig(
                     MirrorVideoConfig(mimeType, width, height), generationId, codecConfig
                 )
@@ -1067,6 +1075,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         ) {
             dismissPlaybackControls()
         }
+        audioConsumer.setLive(mirrorRequested && !presentationCoordinator.hasDirectPlayback)
         if (overlayState.presentationState != state) {
             overlayState = overlayState.withPresentation(state)
         }
@@ -1095,7 +1104,13 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     private fun updateDirectSurfaceAspectRatio() = fitSurface(directSurfaceView, directAspectRatio)
 
+    /** While the phone turns, the last picture keeps its shape until the first one with the new size. */
+    private fun applyNextMirrorSize() {
+        nextMirrorSize?.let { (width, height) -> updateMirrorSurfaceAspectRatio(width, height) }
+    }
+
     private fun updateMirrorSurfaceAspectRatio(videoWidth: Int, videoHeight: Int) {
+        nextMirrorSize = null
         if (videoWidth > 0 && videoHeight > 0) {
             mirrorAspectRatio = videoWidth.toDouble() / videoHeight
             fitSurface(mirrorSurfaceView, mirrorAspectRatio)

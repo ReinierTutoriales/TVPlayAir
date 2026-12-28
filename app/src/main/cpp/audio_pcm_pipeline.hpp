@@ -16,6 +16,8 @@ constexpr size_t kAudioBytesPerFrame = sizeof(int16_t) * kAudioChannels;
 constexpr int32_t kAudioFramesPerMs = kAudioSampleRate / 1000;
 constexpr int32_t kMinAudioOffsetMs = -200;
 constexpr int32_t kMaxAudioOffsetMs = 200;
+// Sound of a mirrored screen that waits longer than its reserve and this is skipped.
+constexpr uint32_t kMaxLiveExcessFrames = 150 * kAudioFramesPerMs;
 constexpr uint32_t kMaxAudioPacketBytes = 4096;
 constexpr uint32_t kMaxDrainAttemptsPerCallback = 64;
 
@@ -66,6 +68,11 @@ public:
         muted_.store(muted, std::memory_order_relaxed);
     }
 
+    // The sound of a mirrored screen belongs to its picture. After an interruption of the network it must not stay late.
+    void setLive(bool live) {
+        live_.store(live, std::memory_order_relaxed);
+    }
+
     void setDucked(bool ducked) {
         ducked_.store(ducked, std::memory_order_relaxed);
     }
@@ -108,6 +115,12 @@ public:
                 return {};
             }
             prebuffering_ = false;
+        }
+        if (live_.load(std::memory_order_relaxed) &&
+            ring.hasPendingFrames(expectedGen, prebufferFrames_ + kMaxLiveExcessFrames, kAudioBytesPerFrame)) {
+            while (ring.hasPendingFrames(expectedGen, prebufferFrames_, kAudioBytesPerFrame) &&
+                   refillPacket(ring, expectedGen)) {
+            }
         }
         const bool duck = ducked_.load(std::memory_order_relaxed);
         const int32_t targetFrames =
@@ -219,6 +232,7 @@ private:
     std::atomic<uint32_t> generationId_{0};
     std::atomic<bool> muted_{false};
     std::atomic<bool> ducked_{false};
+    std::atomic<bool> live_{false};
     std::atomic<uint64_t> underrunCount_{0};
     std::atomic<uint64_t> underrunFrames_{0};
 };

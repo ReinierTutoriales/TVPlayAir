@@ -160,6 +160,9 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
         nativeSetGeneration(generationId)
     }
 
+    /** The sound of a mirrored screen skips what a network interruption delayed. Music plays all of it. */
+    fun setLive(live: Boolean) = nativeSetLive(live)
+
     fun setAudioOffsetMs(offsetMs: Int) {
         nativeSetOffsetMs(offsetMs.coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS))
     }
@@ -216,5 +219,6 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
     private external fun nativeGetOffsetMs(): Int
     private external fun nativeSetMuted(muted: Boolean)
     private external fun nativeSetDucked(ducked: Boolean)
+    private external fun nativeSetLive(live: Boolean)
     private external fun nativeIsRunning(): Boolean
 }
