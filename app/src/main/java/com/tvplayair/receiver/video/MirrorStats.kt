@@ -18,6 +18,7 @@ internal data class MirrorReport(
     val behindSoundMs: Int?,
     /** Pictures that the TV sent to the screen. A busy Android does not report all of them as shown. */
     val sent: Int,
+    val sentJitterMs: Int,
     val sentBehindSoundMs: Int?
 ) {
     fun summary(video: MirrorVideoConfig, codec: String): String {
@@ -40,6 +41,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     private val errorsMs = ArrayList<Long>()
     private val offsetsNs = ArrayList<Long>()
     private val sentOffsetsNs = ArrayList<Long>()
+    private val sentErrorsMs = ArrayList<Long>()
     private val soundOffsetsNs = ArrayList<Long>()
     private var soundReadNs = 0L
 
@@ -51,7 +53,9 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
 
     @Synchronized
     fun onSent(ptsUs: Long, showAtNs: Long) {
-        sentOffsetsNs += showAtNs - ptsUs * 1_000L
+        val offsetNs = showAtNs - ptsUs * 1_000L
+        sentOffsetsNs.lastOrNull()?.let { sentErrorsMs += (offsetNs - it) / 1_000_000L }
+        sentOffsetsNs += offsetNs
         readSound(showAtNs)
     }
 
@@ -84,15 +88,19 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
             shown = offsetsNs.size,
             fps = (offsetsNs.size * 1_000_000_000.0 / periodNs + 0.5).toInt(),
             megabits = bytes * 8_000.0 / periodNs,
-            jitterMs = errorsMs.map { abs(it) }.sorted().let { it.getOrNull(it.size * 95 / 100) ?: 0L }.toInt(),
+            jitterMs = jitterMs(errorsMs),
             pauseMs = (errorsMs.maxOrNull() ?: 0L).coerceAtLeast(0L).toInt(),
             behindSoundMs = behindSoundMs(offsetsNs),
             sent = sentOffsetsNs.size,
+            sentJitterMs = jitterMs(sentErrorsMs),
             sentBehindSoundMs = behindSoundMs(sentOffsetsNs)
         )
         startWindow(shownNs)
         return report
     }
+
+    private fun jitterMs(errors: List<Long>): Int =
+        errors.map { abs(it) }.sorted().let { it.getOrNull(it.size * 95 / 100) ?: 0L }.toInt()
 
     @Synchronized
     fun reset() {
@@ -108,6 +116,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         errorsMs.clear()
         offsetsNs.clear()
         sentOffsetsNs.clear()
+        sentErrorsMs.clear()
         soundOffsetsNs.clear()
         soundReadNs = 0L
     }

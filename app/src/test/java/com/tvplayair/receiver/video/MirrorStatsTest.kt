@@ -45,7 +45,17 @@ class MirrorStatsTest {
         assertEquals(2, report.shown)
         assertEquals(260, report.behindSoundMs)
         assertEquals(301, report.sent)
+        assertEquals(0, report.sentJitterMs)
         assertEquals(50, report.sentBehindSoundMs)
+    }
+
+    @Test
+    fun picturesSentInGroupsShowAsJitter() {
+        val stats = MirrorStats { Long.MIN_VALUE }
+        // Three pictures at once every 100 ms, although the phone took them 33 ms apart.
+        for (index in 0..149) stats.onSent(1_000_000L + index * 33_333L, 2_000_000_000L + index / 3 * 100_000_000L)
+        stats.onShown(1_000_000, 2_000_000_000)
+        assertEquals(66, requireNotNull(stats.onShown(6_000_000, 7_000_000_000)).sentJitterMs)
     }
 
     @Test

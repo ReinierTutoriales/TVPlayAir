@@ -261,7 +261,7 @@ class MirrorDecoder(
                                     "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
                                         "shown=${report.shown} fps=${report.fps} mbps=${"%.1f".format(Locale.ROOT, report.megabits)} " +
                                         "jitterMs=${report.jitterMs} pauseMs=${report.pauseMs} behindSoundMs=${report.behindSoundMs} " +
-                                        "sent=${report.sent} sentBehindSoundMs=${report.sentBehindSoundMs} " +
+                                        "sent=${report.sent} sentJitterMs=${report.sentJitterMs} sentBehindSoundMs=${report.sentBehindSoundMs} " +
                                         "decodingMs=${run.decodingNs / 1_000_000L}")
                                 onReport(report.summary(cfg, codecName))
                             }
