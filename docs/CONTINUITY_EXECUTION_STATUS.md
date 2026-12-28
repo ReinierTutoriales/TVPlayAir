@@ -440,7 +440,7 @@ El olvido de Android se midió en el emulador con `check_many_ipv6.sh`: 3 de 12 
 
 ## Pausas, idioma y anuncio (2026-12-28)
 
-Cinco fallos o riesgos corregidos con código propio. Validación en el TV: puertas 46 a 49 **pendientes**.
+Cuatro fallos o riesgos corregidos con código propio. Validación en el TV: puertas 46 a 49 **pendientes**.
 
 | Situación | Antes | Ahora | Por qué así |
 |---|---|---|---|
@@ -448,8 +448,9 @@ Cinco fallos o riesgos corregidos con código propio. Validación en el TV: puer
 | Idioma del audio elegido en el móvil | La TV ponía el suyo | Se respeta el que la lista marca como elegido | Solo en listas que sirve el móvil. En los demás vídeos sigue mandando el idioma de la TV |
 | Android deja de anunciar el servicio al cabo de horas | La TV desaparecía de la lista hasta reiniciar la app | Se comprueba cada 15 min. Si falta dos veces, la app se anuncia por sí misma | No se vuelve a registrar una y otra vez, ni se toca en equipos que nunca se ven a sí mismos |
 | Vídeos web en Android 7 | Fallaban los sitios con certificados que ese Android no conoce | La app incluye esos dos certificados raíz | Solo en Android 7. No se aceptan certificados sin comprobar |
-| Decodificador que baja el ritmo para ahorrar durante la duplicación | Podía retrasarse con 60 imágenes/s | Se le pide 120 o 60 imágenes/s | Solo si declara esa velocidad para ese tamaño, y sin pedirla si la rechaza |
 
-`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. Las otras tres no se han reproducido: el emulador no olvida el servicio al cabo de horas ni baja el ritmo del decodificador.
+`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. Las otras dos no se han reproducido: el emulador no olvida el servicio al cabo de horas.
+
+También se probó pedir al decodificador de la duplicación una velocidad de 120 o 60 imágenes/s y se **descartó**: no hay una mejora medida, y las dos pasadas del ritmo a 60 imágenes/s salieron en rojo. La misma prueba ya fallaba a veces sin ese cambio, así que no se le puede atribuir. Reabrir solo con una medida en un TV real.
 
 También se retiraron dos órdenes de volumen que nadie enviaba y la preferencia de idioma de unos subtítulos que la TV no muestra.
