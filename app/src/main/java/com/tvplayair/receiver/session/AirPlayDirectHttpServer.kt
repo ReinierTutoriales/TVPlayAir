@@ -395,7 +395,10 @@ class AirPlayDirectHttpServer(
         key: AirPlayPlaybackEvents.SessionKey
     ) {
         val channel = AirPlayPlaybackEvents.Channel(key, socket)
-        playbackEvents.attach(channel)
+        playbackEvents.attach(channel) {
+            // Otherwise a video waits for the whole timeout after a short network failure.
+            fcupRequests.askAllAgain().forEach(::repeatFcupRequest)
+        }
         try {
             socket.soTimeout = EVENT_ACK_TIMEOUT_MS
             val cseq = currentRequestCSeq.get()
@@ -538,7 +541,7 @@ class AirPlayDirectHttpServer(
             playbackEvents.sendFcupRequest(request.url, request.id)
         } == true
         Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-            "route=fcup id=${request.playbackId} event=late_response_dropped request=${request.id} asked_again=$sent")
+            "route=fcup id=${request.playbackId} event=asked_again request=${request.id} sent=$sent")
         if (!sent) fcupRequests.fail(request.id, "FCUP request could not be repeated")
     }
 

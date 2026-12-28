@@ -76,6 +76,7 @@ class Tv:
         self.recording = True
         self.sound = sound
         self.chunks = []
+        self.unwritten = []
         self.started = time.monotonic()
         self.threads = [threading.Thread(target=target, daemon=True) for target in (self._listen, self._watch)]
         for thread in self.threads:
@@ -147,6 +148,8 @@ class Tv:
         frame = 2 * self.channels
         read = done = 0
         stalls = []
+        # The parts that the emulator did not write. Any other silence was played by the TV itself.
+        self.unwritten = []
         for at, chunk in self.chunks:
             read += len(chunk)
             piece = np.frombuffer(joined[done * frame:read // frame * frame], "<i2")[::self.channels]
@@ -157,6 +160,8 @@ class Tv:
                 # A TV without sound writes zeros for a while first. Without them, the emulator itself fell behind.
                 if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 20):cursor].any():
                     stalls.append((cursor / rate, position / rate))
+                if position > cursor:
+                    self.unwritten.append((self.started + cursor / rate, self.started + position / rate))
                 cursor = max(0, position)
             piece = piece[:len(track) - cursor]
             track[cursor:cursor + len(piece)] = piece
@@ -235,6 +240,9 @@ class Check:
             print(f"{'FAIL ' if problems else 'OK   '} {name}{': ' if problems else ''}{'; '.join(problems)}")
             for text in line:
                 print(f"        {text}")
+            if problems:
+                holes = [f"{a - start:.1f}s to {b - start:.1f}s" for a, b in self.tv.unwritten if a < end and b > start]
+                print(f"        not written by the emulator: {', '.join(holes) or 'nothing'}")
         for passed, name, detail in self.notes:
             failures += not passed
             print(f"{'OK   ' if passed else 'FAIL '} {name} {detail}")

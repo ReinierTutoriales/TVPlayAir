@@ -139,6 +139,14 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             reportVideoSize(id, videoSize)
         }
 
+        /** The TV played all the sound that it had. A gap without this line did not start in the app. */
+        override fun onAudioUnderrun(
+            eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long
+        ) {
+            Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=${playbackIdFor(eventTime) ?: "-"} " +
+                "event=audio_underrun bufferMs=$bufferSizeMs sinceLastFeedMs=$elapsedSinceLastFeedMs")
+        }
+
         override fun onLoadError(
             eventTime: AnalyticsListener.EventTime,
             loadEventInfo: LoadEventInfo,
@@ -544,11 +552,19 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
     private fun applyPendingSeek(exo: Player) {
         val targetMs = pendingSeekPositionMs ?: return
         if (!exo.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return
-        if (!exo.isCurrentMediaItemSeekable || exo.isCurrentMediaItemLive) return
+        if (!exo.isCurrentMediaItemSeekable) return
         val durationMs = exo.duration
         if (durationMs == C.TIME_UNSET || durationMs < 0L) return
         pendingSeekPositionMs = null
-        exo.seekTo(targetMs.coerceAtMost(durationMs))
+        livePosition.onSeek()
+        exo.seekTo(targetMs.coerceAtMost(liveEdgeMs(exo) ?: durationMs))
+    }
+
+    /** The newest position of a broadcast that plays without waiting for each new piece. */
+    private fun liveEdgeMs(exo: Player): Long? {
+        val timeline = exo.currentTimeline
+        if (!exo.isCurrentMediaItemLive || exo.currentMediaItemIndex !in 0 until timeline.windowCount) return null
+        return timeline.getWindow(exo.currentMediaItemIndex, liveWindow).defaultPositionMs.takeIf { it > 0L }
     }
 
     override fun stopAndClear(releasePlayer: Boolean) {
@@ -648,6 +664,11 @@ internal class LivePlaybackPosition {
         val origin = originMs ?: absoluteMs.also { originMs = it }
         lastMs = maxOf(lastMs, absoluteMs - origin)
         return lastMs / 1000.0
+    }
+
+    /** The position never goes back by itself, but a person can go back within the window. */
+    fun onSeek() {
+        lastMs = 0L
     }
 
     fun reset() {

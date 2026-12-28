@@ -19,7 +19,10 @@ internal class FcupRequests {
         val result = CompletableFuture<ByteArray>()
     }
 
-    private class Question(val id: Int, val url: String, val playbackId: Long)
+    private class Question(val id: Int, val url: String, val playbackId: Long) {
+        // Another response already answered it, so its own response can only bring old data.
+        var settled = false
+    }
 
     private var playbackId: Long? = null
     private var nextId = 1
@@ -62,6 +65,14 @@ internal class FcupRequests {
     @Synchronized
     fun pending(id: Int): Request? = byId[id]
 
+    /** The requests that a closed channel may have lost. The caller sends them again. */
+    @Synchronized
+    fun askAllAgain(): List<Request> = byId.values.toList().onEach { request ->
+        // The sender never got a question that did not leave the queue, so it cannot answer it twice.
+        if (request.delivery == Delivery.QUEUED) unanswered.removeAll { it.id == request.id }
+        awaitAnswer(request)
+    }
+
     @Synchronized
     fun fail(id: Int, reason: String): Boolean {
         unanswered.removeAll { it.id == id }
@@ -72,9 +83,10 @@ internal class FcupRequests {
 
     /**
      * Videos can repeat a URL, such as mlhls://localhost/master.m3u8. A response without an id
-     * answers the oldest question about its URL. If a previous video asked that question, the
-     * response is dropped and [askAgain] gets the current request, because the previous video may
-     * have been stopped before the sender answered. [askAgain] runs without the lock of this object.
+     * answers the oldest question about its URL. If a previous video asked that question, or another
+     * response already answered it, the response is dropped and [askAgain] gets the current request:
+     * the sender may never answer the old question, and then this was the response to the current one.
+     * [askAgain] runs without the lock of this object.
      */
     fun complete(
         id: Int?,
@@ -90,14 +102,16 @@ internal class FcupRequests {
             } else {
                 val asked = unanswered.firstOrNull { it.url == url }?.also(unanswered::remove)
                 val current = byUrl[url]
-                if (asked != null && asked.playbackId != playbackId) {
-                    current?.let(::awaitAnswer) ?: return false
-                    return@synchronized current
+                if (asked != null && (asked.playbackId != playbackId || asked.settled)) {
+                    // The current question stays in the list and stands for both of its responses. One entry
+                    // for each would leave one behind and delay every later reload if the old one was lost.
+                    return@synchronized current ?: return false
                 }
                 asked?.let { byId[it.id] } ?: current
             } ?: return false
             if (url != null && request.url != url) return false
             remove(request)
+            unanswered.forEach { if (it.id == request.id) it.settled = true }
             return when {
                 senderStatus != null && senderStatus in 400..599 ->
                     request.result.completeExceptionally(SenderHttpError(senderStatus))

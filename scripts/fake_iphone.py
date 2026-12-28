@@ -249,9 +249,12 @@ class Music:
 
 
 class Video:
-    """A direct video. Each app has its own session identifier."""
+    """A direct video. Each app has its own session identifier.
 
-    def __init__(self, phone, app, start_seconds=0.0):
+    [playlists] are the ones that only the phone can read. The TV asks for them on the reverse channel.
+    """
+
+    def __init__(self, phone, app, start_seconds=0.0, playlists=None):
         self.phone = phone
         self.app = app
         self.locked = False
@@ -259,17 +262,35 @@ class Video:
         self.states = []
         self.received = []
         self.info = {}
+        self.playlists = playlists or {}
+        self.asked = []  # The time, number and URL of each playlist that the TV asks for.
+        self.on_ask = self.answer
         session = f"{random.getrandbits(128):032x}"
-        headers = {**phone.identity(), "X-Apple-Session-ID": session}
-        self.events = Connection((phone.host, phone.airplay_port), "HTTP/1.1", headers)
+        self.headers = {**phone.identity(), "X-Apple-Session-ID": session}
+        self.connect_control()
+        self.connect_events()
+        self.play(app, start_seconds)
+        threading.Thread(target=self._poll, daemon=True).start()
+
+    def connect_control(self):
+        self.control = Connection((self.phone.host, self.phone.airplay_port), "HTTP/1.1", self.headers)
+        self.control.pair()
+
+    def connect_events(self):
+        self.events = Connection((self.phone.host, self.phone.airplay_port), "HTTP/1.1", self.headers)
         self.events.pair()
         self.events.request("POST", "/reverse", {"Upgrade": "PTTH/1.0", "Connection": "Upgrade"}, ok=(101,))
         self.events.socket.settimeout(None)
-        threading.Thread(target=self._answer_events, daemon=True).start()
-        self.control = Connection((phone.host, phone.airplay_port), "HTTP/1.1", headers)
-        self.control.pair()
-        self.play(app, start_seconds)
-        threading.Thread(target=self._poll, daemon=True).start()
+        threading.Thread(target=self._answer_events, args=(self.events,), daemon=True).start()
+
+    def answer(self, number, url, content=None):
+        """Sends a playlist to the TV. Without [number] the answer does not say which question it belongs to."""
+        content = self.playlists[url] if content is None else content
+        params = {"FCUP_Response_ClientInfo": 1, "FCUP_Response_ClientRef": 40030004, "FCUP_Response_StatusCode": 0,
+                  "FCUP_Response_URL": url, "FCUP_Response_Data": content.encode()}
+        if number is not None:
+            params["FCUP_Response_RequestID"] = number
+        self._send_plist("/action", {"type": "unhandledURLResponse", "params": params})
 
     def play(self, app, start_seconds=0.0):
         """Starts an item. The app reuses the connection for its next one."""
@@ -325,18 +346,23 @@ class Video:
                 except (OSError, RuntimeError):
                     return
 
-    def _answer_events(self):
+    def _answer_events(self, events):
         try:
             while self.open:
-                status, _, body = read_message(self.events.reader)
+                status, _, body = read_message(events.reader)
                 if not status:
                     return
                 event = plistlib.loads(body.strip())
                 self.received.append(event)
                 if "state" in event:
                     self.states.append(event["state"])
-                self.events.socket.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-        except (OSError, ValueError):
+                events.socket.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                if event.get("type") == "unhandledURLRequest":
+                    question = event["request"]
+                    number, url = question["FCUP_Response_RequestID"], question["FCUP_Response_URL"]
+                    self.asked.append((time.monotonic(), number, url))
+                    self.on_ask(number, url)
+        except (OSError, ValueError, RuntimeError):
             return
 
 
@@ -525,21 +551,33 @@ class RemoteControl:
         target = b"\x05phone\x05local\0"
         record = struct.pack(">HHI", 33, 0x8001, 120) + struct.pack(">HHHH", 6 + len(target), 0, 0, http_port) + target
         self.answer = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0) + name + b"\0" + record
+        self.port_at = len(self.answer) - len(target) - 2
         self.mdns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.mdns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.mdns.bind(("127.0.0.1", mdns_port))
         self.http = socket.create_server(("127.0.0.1", http_port))
-        for target_function in (self._answer_mdns, self._answer_http):
-            threading.Thread(target=target_function, daemon=True).start()
+        threading.Thread(target=self._answer_mdns, daemon=True).start()
+        threading.Thread(target=self._answer_http, args=(self.http,), daemon=True).start()
+
+    def move(self, http_port):
+        """iOS can open the service again on another port while the music plays."""
+        self.http.shutdown(socket.SHUT_RDWR)
+        self.http.close()
+        self.answer = self.answer[:self.port_at] + struct.pack(">H", http_port) + self.answer[self.port_at + 2:]
+        self.http = socket.create_server(("127.0.0.1", http_port))
+        threading.Thread(target=self._answer_http, args=(self.http,), daemon=True).start()
 
     def _answer_mdns(self):
         while True:
             _, sender = self.mdns.recvfrom(9_000)
             self.mdns.sendto(self.answer, sender)
 
-    def _answer_http(self):
+    def _answer_http(self, server):
         while True:
-            connection, _ = self.http.accept()
+            try:
+                connection, _ = server.accept()
+            except OSError:
+                return  # The service moved.
             with connection, connection.makefile("rb") as reader:
                 status, headers, _ = read_message(reader)
                 self.commands.append((status.split()[1].rsplit("/", 1)[-1], headers.get("active-remote")))

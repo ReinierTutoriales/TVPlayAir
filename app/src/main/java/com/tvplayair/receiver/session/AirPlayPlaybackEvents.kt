@@ -93,8 +93,9 @@ internal class AirPlayPlaybackEvents(
     private var retiredDirectSession: SessionKey? = null
     private var reverseReady = CompletableFuture<Unit>()
 
+    /** [onActive] runs if the current playback uses this [connection]. */
     @Synchronized
-    fun attach(connection: Channel) {
+    fun attach(connection: Channel, onActive: () -> Unit = {}) {
         if (activeSession == connection.key) {
             channel?.close()
             channel = connection
@@ -103,6 +104,8 @@ internal class AirPlayPlaybackEvents(
             standbyChannel?.close()
             standbyChannel = connection
         }
+        // Before new requests can use this channel.
+        if (activeReverse() === connection) onActive()
         if (activeReverse() != null) reverseReady.complete(Unit)
     }
 

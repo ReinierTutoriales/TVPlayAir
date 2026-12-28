@@ -223,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [music, video]
+        part: [music, video, playlists, long]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1

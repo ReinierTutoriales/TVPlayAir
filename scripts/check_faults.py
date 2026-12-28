@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Breaks the network and the media on purpose and checks how an Android TV emulator recovers.
 
-Usage: check_faults.py app.apk output-directory --sound tv.wav --part music|video
+Usage: check_faults.py app.apk output-directory --sound tv.wav --part music|video|playlists|long
 Start the emulator as check_app_switching.py describes. Needs ffmpeg with libx264 and libx265.
 """
 import argparse
@@ -13,10 +13,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from xml.etree import ElementTree
 
 from check_app_switching import (COLORS, MEDIA_PORT, PACKAGE, WINDOW, Check, Tv, adb, connect_phone, install, runs,
                                  shell)
-from fake_iphone import App, Music, Video
+from fake_iphone import App, Music, RemoteControl, Video
 
 SEGMENT = 2
 
@@ -46,7 +47,11 @@ class MediaServer:
         _, playback, name = request.path.split("/", 2)
         path = self.folder / name
         segment = re.search(r"(\d+)\.ts$", name)
-        if segment:
+        live = playback.startswith("live")
+        if live and not segment:
+            self.answer_live(request, playback)
+            return
+        if segment and not live:
             began = self.started.setdefault(playback, time.monotonic())
             time.sleep(max(0.0, began + int(segment[1]) * SEGMENT - 6 - time.monotonic()))
         self.requests.append((time.monotonic(), request.path, self.fault))
@@ -72,6 +77,19 @@ class MediaServer:
             request.wfile.write(data)
         except OSError:
             pass  # The player closed the request.
+
+    def answer_live(self, request, playback):
+        """A broadcast that keeps its last 60 seconds."""
+        first = int((time.monotonic() - self.started.setdefault(playback, time.monotonic())) / SEGMENT)
+        lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEGMENT}", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+        for number in range(first, first + 30):
+            lines += [f"#EXTINF:{SEGMENT}.0,", f"blue{number}.ts"]
+        data = ("\n".join(lines) + "\n").encode()
+        request.send_response(200)
+        request.send_header("Content-Type", "application/vnd.apple.mpegurl")
+        request.send_header("Content-Length", str(len(data)))
+        request.end_headers()
+        request.wfile.write(data)
 
 
 def make_media(folder):
@@ -134,17 +152,264 @@ def swap(packet, send, held=[]):
         held.append(packet)
 
 
+def phone_playlists(folder, playback, name):
+    """The same two addresses for every video, as some apps do. Only the content tells the videos apart."""
+    media = re.sub(r"^(\w+\d+\.ts)$", rf"http://10.0.2.2:{MEDIA_PORT}/{playback}/\1",
+                   (folder / f"{name}.m3u8").read_text(), flags=re.M)
+    return {
+        "mlhls://localhost/master.m3u8":
+            '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\nmlhls://localhost/mediadata.m3u8\n',
+        "mlhls://localhost/mediadata.m3u8": media,
+    }
+
+
+def check_playlists(tv, check, server, phone, media, plays):
+    """The TV asks the phone for each playlist, and the answers can get lost, late or without a number."""
+    address = "mlhls://localhost/master.m3u8"
+    first, second = App("V", 660, "blue", video=address), App("W", 550, "yellow", video=address)
+
+    def lists(name):
+        return phone_playlists(media, next(plays), name)
+
+    session = {}
+
+    def begin():
+        session["video"] = Video(phone, first, playlists=lists("blue"))
+
+    check.step("the playlists come from the phone", begin, "V", "V", within=8, hold=14)
+    video = session["video"]
+
+    def follow():
+        video.playlists = lists("yellow")
+        video.play(second)
+
+    check.step("the next video repeats the addresses", follow, "W", "W", within=8, hold=14)
+
+    def cut_while_asked():
+        video.playlists = lists("blue")
+        lost = threading.Event()
+        video.on_ask = lambda number, url: lost.set()
+        video.play(first)
+        lost.wait(5)
+        video.events.close()
+        time.sleep(1)
+        video.on_ask = video.answer
+        video.connect_events()
+
+    # The TV waits 8 s for an answer, so a start before that proves that it asked again.
+    check.step("the channel closes before the phone answers", cut_while_asked, "V", "V", within=6.5, hold=14)
+
+    def late_answer():
+        old = video.playlists
+        waiting = threading.Event()
+        video.on_ask = lambda number, url: waiting.set()
+        video.play(first)
+        waiting.wait(5)
+        video.playlists = lists("yellow")
+        late = [address]
+
+        def answer(number, url):
+            if url in late:
+                late.remove(url)
+                video.answer(None, url, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\n"
+                             "mlhls://localhost/old.m3u8\n")
+                return
+            video.answer(None, url)
+
+        video.playlists["mlhls://localhost/old.m3u8"] = old["mlhls://localhost/mediadata.m3u8"]
+        video.on_ask = answer
+        video.play(second)
+
+    check.step("a late answer without number of the video before", late_answer, "W", "W", within=9, hold=16)
+    video.on_ask = video.answer
+
+    before = video.position()
+
+    def lose_phone():
+        server.fault = "drop"
+        video.locked = True
+        video.events.close()
+        video.control.close()
+        time.sleep(10)
+        server.fault = None
+        video.connect_control()
+        video.connect_events()
+        video.locked = False
+
+    check.step("the Wi-Fi fails 10 s and the phone connects again", lose_phone, "W", "W", within=20, hold=28)
+    after = video.position()
+    check.expect("the video did not start again after the Wi-Fi", after > before, f"{before:.1f}s > {after:.1f}s")
+    video.rate(0)
+    time.sleep(2)
+    paused = video.position()
+    time.sleep(3)
+    check.expect("the phone controls the video after the Wi-Fi", abs(video.position() - paused) < 0.3,
+                 f"{paused:.1f}s > {video.position():.1f}s")
+    video.end()
+    time.sleep(10)
+
+    def live():
+        session["video"] = Video(phone, App("V", 660, "blue", video=f"http://10.0.2.2:{MEDIA_PORT}/live1/live.m3u8"))
+
+    check.step("a live video", live, "V", "V", within=8, hold=20)
+    video = session["video"]
+    before = video.position()
+    video.seek(2)
+    time.sleep(2)
+    after = video.position()
+    check.expect("the phone goes back in a live video", before > 9 and after < before - 4, f"{before:.1f}s > {after:.1f}s")
+    # The start of the broadcast moves as fast as the video, so there must be room to go back.
+    video.seek(1_000)
+    time.sleep(8)
+    video.rate(0)
+    time.sleep(1)
+    shell("input keyevent KEYCODE_DPAD_DOWN")
+    time.sleep(1)
+    shell("input keyevent KEYCODE_DPAD_UP")
+    time.sleep(0.5)
+    before = video.position()
+    shell("input keyevent KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT KEYCODE_DPAD_LEFT")
+    time.sleep(2.5)
+    after = video.position()
+    check.expect("the remote control goes back in a live video", before - 12 < after < before - 5, f"{before:.1f}s > {after:.1f}s")
+    video.end()
+
+
+def focused():
+    """The description of the control that has the focus."""
+    for _ in range(6):
+        shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+        try:
+            screen = ElementTree.fromstring(shell("cat /sdcard/ui.xml"))
+        except ElementTree.ParseError:
+            screen = ()
+        for node in screen.iter("node") if len(screen) else ():
+            if node.get("focused") == "true" and node.get("package") == PACKAGE:
+                # A list that scrolls keeps the focus at the same height, so only the words tell its rows apart.
+                words = [part.get("content-desc") or part.get("text") for part in node.iter("node")]
+                return " / ".join(filter(None, words)) + " " + node.get("bounds")
+        time.sleep(0.5)
+    return None
+
+
+def key(*names):
+    for name in names:
+        shell(f"input keyevent KEYCODE_{name}")
+        time.sleep(0.4)
+
+
+def usage():
+    """Memory, threads and room for open files of both processes."""
+    result = {}
+    for process in (PACKAGE, f"{PACKAGE}:session"):
+        pid = shell(f"pidof {process}").strip()
+        memory = re.search(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {pid}"))
+        fields = shell(f"cat /proc/{pid}/stat").rsplit(")", 1)[-1].split()
+        # The list of files is private. Linux doubles this table when it fills, and never makes it smaller.
+        files = re.search(r"FDSize:\s+(\d+)", shell(f"cat /proc/{pid}/status"))
+        result[process] = {"pid": pid, "MB": int(memory[1]) // 1024 if memory else 0,
+                           "threads": int(fields[17]) if len(fields) > 17 else 0, "files": int(files[1]) if files else 0}
+    return result
+
+
+def check_long_use(tv, check, server, phone, media, plays, film):
+    """Many songs and videos in a row, and the remote control at each moment."""
+    remote = RemoteControl(phone.identity()["DACP-ID"])
+    music = Music(phone)
+    covers = [path.read_bytes() for path in sorted(media.glob("cover*.jpg"))]
+
+    def songs(count, first):
+        for number in range(first, first + count):
+            music.play(App("A", 440, "", f"Song {number}", f"Artist {number}", covers[number % len(covers)]))
+            time.sleep(3)
+
+    def films(count):
+        music.silence()
+        for number in range(count):
+            video = Video(phone, film("V", 660, "blue", "blue") if number % 2 else film("W", 550, "yellow", "yellow"))
+            time.sleep(4)
+            video.end()
+            time.sleep(1)
+        time.sleep(3)
+
+    def compare(name, before, after, limits):
+        for process, old in before.items():
+            new = after[process]
+            label = "session" if process.endswith("session") else "screen"
+            check.expect(f"{name}: the {label} process is still the same", old["pid"] == new["pid"], f"{old} > {new}")
+            check.expect(f"{name}: the {label} process was measured", all(new.values()), str(new))
+            for what, most in limits.items():
+                check.expect(f"{name}: {what} of the {label} process", new[what] - old[what] <= most,
+                             f"{old[what]} > {new[what]}, {most} more at most")
+
+    songs(20, 0)
+    films(4)
+    songs(3, 20)
+    before = usage()
+    shell(f"dumpsys gfxinfo {PACKAGE} reset")
+    songs(50, 23)
+    print("     frames of 50 songs:", re.findall(r"(Total frames rendered: \d+|Janky frames: [^\n]+|(?:50|90|99)th percentile: \d+ms)",
+                                                shell(f"dumpsys gfxinfo {PACKAGE}"))[:5], flush=True)
+    middle = usage()
+    compare("50 songs", before, middle, {"MB": 40, "threads": 6, "files": 0})
+    films(14)
+    songs(3, 73)
+    compare("14 videos", middle, usage(), {"MB": 40, "threads": 8, "files": 0})
+
+    # The remote control on the music screen.
+    seen = [focused()]
+    for name in ("DPAD_LEFT", "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT"):
+        key(name)
+        seen.append(focused())
+    check.expect("the arrows reach every music button", None not in seen and len(set(seen)) == 4, str(seen))
+    key("DPAD_CENTER")
+    time.sleep(1)
+    rows = [focused()]
+    for _ in range(20):
+        key("DPAD_DOWN")
+        rows.append(focused())
+        if rows[-1] == rows[-2]:
+            break
+    check.expect("the arrows go through the settings and never lose the focus", None not in rows and len(set(rows)) >= 9,
+                 f"{len(set(rows))} rows: {rows}")
+    # A song that changes behind the settings must not take the focus.
+    songs(1, 76)
+    check.expect("a new song leaves the focus in the settings", focused() == rows[-1], str(focused()))
+    key("BACK")
+    time.sleep(1)
+    back = focused()
+    check.expect("the focus returns to the music buttons", back in seen, str(back))
+
+    count = len(remote.commands)
+    key("MEDIA_NEXT")
+    time.sleep(3)
+    check.expect("the phone receives a button", len(remote.commands) == count + 1, str(remote.commands[count:]))
+    remote.move(19_001)
+    count = len(remote.commands)
+    key("MEDIA_NEXT")
+    time.sleep(6)
+    check.expect("the phone receives a button once after its service moved", len(remote.commands) == count + 1,
+                 str(remote.commands[count:]))
+    check.step("music plays after long use", lambda: songs(1, 77), None, "A", within=4, hold=12)
+    music.end()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("apk")
     parser.add_argument("out", type=Path)
     parser.add_argument("--sound", required=True, help="The WAV file that the emulator writes")
-    parser.add_argument("--part", choices=("music", "video"), required=True)
+    parser.add_argument("--part", choices=("music", "video", "playlists", "long"), required=True)
     options = parser.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
     media = options.out / "media"
-    if options.part == "video":
+    if options.part != "music":
         make_media(media)
+    if options.part == "long":
+        # The noise makes each cover as heavy as a real one.
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=s=1000x1000:r=1,noise=alls=20:allf=t", "-frames:v", "12", "-q:v", "3",
+                        str(media / "cover%02d.jpg")], check=True)
     server = MediaServer(media)
     plays = iter(range(1, 1_000))
 
@@ -234,6 +499,10 @@ def main():
             shell("svc wifi enable")
             time.sleep(25)
             heard("music plays after the TV loses its Wi-Fi", music_session, 0.2, hold=14, within=6)
+        elif options.part == "playlists":
+            check_playlists(tv, check, server, phone, media, plays)
+        elif options.part == "long":
+            check_long_use(tv, check, server, phone, media, plays, film)
         else:
             check.step("the TV rejects the best format of a video", video(film("W", 550, "yellow", "rejected")),
                        "W", "W", within=14, hold=22)
@@ -267,6 +536,11 @@ def main():
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
+    if failures:
+        # Whether the TV itself ran out of sound, or did not get enough processor time.
+        print("\n".join([line[:240] for line in log.splitlines() if re.search(
+            r"underrun|AudioTrack|audio_hw|pcm_|Skipped \d+ frames|Davey|throttle time\(\d{3}", line)][-200:]))
+        print("--- app")
     print("\n".join([line for line in log.splitlines() if re.search(
         r"TVPlayAirDiag|WebVideoPlayer|FATAL|MdnsAdvertiser|PCM process|Oboe|concealed=", line)][:600]))
     sys.exit(1 if failures else 0)

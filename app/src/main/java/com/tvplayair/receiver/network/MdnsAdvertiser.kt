@@ -122,6 +122,8 @@ class MdnsAdvertiser(
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
         private const val SLOW_RETRY_MS = 30_000L
         private const val VERIFY_TIMEOUT_MS = 10_000L
+        // Android needs about 1 s to check that nobody else on the network has the name.
+        private const val REGISTER_TIMEOUT_MS = 5_000L
         // Each address adds about 110 bytes to an answer that Android limits to 1500.
         private const val MANY_IPV6_ADDRESSES = 6
 
@@ -259,7 +261,16 @@ class MdnsAdvertiser(
                     if (activeNetwork == network) return
                     activeNetwork = network
                     link = null
-                    reregister("network change")
+                    // Android announces a pending service on each network that appears. Removing it while
+                    // it does can make Android forget the service that replaces it.
+                    if (responder == null && advertisements.isNotEmpty() &&
+                        advertisements.values.all { it.isPending }
+                    ) {
+                        Log.i(TAG, "Android is already announcing on the new network")
+                        advertisements.values.forEach { it.onNewNetwork() }
+                    } else {
+                        reregister("network change")
+                    }
                 }
             }
 
@@ -339,6 +350,11 @@ class MdnsAdvertiser(
         private var failures = 0
         private var verification: NsdManager.DiscoveryListener? = null
         private var announcedAgain = false
+        private var registerTimeoutMs = REGISTER_TIMEOUT_MS
+
+        /** Android has the service and has not said yet whether it is on the network. */
+        var isPending = false
+            private set
         private val isAirPlay = serviceType == MdnsTxtRecords.AIRPLAY_SERVICE_TYPE
         private val retry = Runnable {
             synchronized(this@MdnsAdvertiser) {
@@ -349,6 +365,32 @@ class MdnsAdvertiser(
             synchronized(this@MdnsAdvertiser) {
                 if (advertisements[serviceType] === this && verification != null) onNotSeen()
             }
+        }
+
+        private val registerTimeout = Runnable {
+            synchronized(this@MdnsAdvertiser) {
+                if (advertisements[serviceType] !== this || !isPending) return@synchronized
+                Log.w(TAG, "Android does not answer about $serviceType; registering it again")
+                stop()
+                // Without a network that takes services there is no answer either.
+                registerTimeoutMs = minOf(registerTimeoutMs * 2, SLOW_RETRY_MS)
+                register()
+            }
+        }
+
+        fun onNewNetwork() {
+            registerTimeoutMs = REGISTER_TIMEOUT_MS
+            awaitRegistration()
+        }
+
+        private fun awaitRegistration() {
+            handler.removeCallbacks(registerTimeout)
+            handler.postDelayed(registerTimeout, registerTimeoutMs)
+        }
+
+        private fun registrationAnswered() {
+            isPending = false
+            handler.removeCallbacks(registerTimeout)
         }
 
         fun register() {
@@ -367,6 +409,7 @@ class MdnsAdvertiser(
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
                     synchronized(this@MdnsAdvertiser) {
                         if (listener === this) {
+                            registrationAnswered()
                             Log.i(TAG, "Registered $serviceType as ${serviceInfo.serviceName}:${info.port}")
                             if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.AVAILABLE)
                             verify(serviceInfo.serviceName)
@@ -396,6 +439,8 @@ class MdnsAdvertiser(
                 }
             }
             listener = attempt
+            isPending = true
+            awaitRegistration()
             try {
                 manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, attempt)
             } catch (error: RuntimeException) {
@@ -464,6 +509,7 @@ class MdnsAdvertiser(
         }
 
         private fun scheduleRetry() {
+            registrationAnswered()
             stopVerification()
             listener = null
             val delayMs = retryDelaysMs.getOrNull(failures++)
@@ -476,6 +522,7 @@ class MdnsAdvertiser(
 
         fun stop() {
             handler.removeCallbacks(retry)
+            registrationAnswered()
             stopVerification()
             val attempt = listener ?: return
             listener = null
