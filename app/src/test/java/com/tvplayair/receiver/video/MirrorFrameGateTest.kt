@@ -9,9 +9,9 @@ import org.junit.Test
 class MirrorFrameGateTest {
 
     @Test
-    fun legacyOutputProgressDoesNotConfirmStartupOrRecovery() {
+    fun outputProgressDoesNotConfirmStartupOrRecovery() {
         var now = 0L
-        val watchdog = MirrorOutputWatchdog(allowLegacyOutputProgress = true) { now }
+        val watchdog = MirrorOutputWatchdog { now }
         watchdog.awaitFirstFrame()
         repeat(8) { watchdog.onFrameQueued() }
         now += 2_000
@@ -29,6 +29,40 @@ class MirrorFrameGateTest {
         watchdog.beginRecovery()
         now += 5_000
         watchdog.onOutputReleased()
+        assertTrue(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun lostReportsDoNotRestartADecoderThatStillDelivers() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.awaitFirstFrame()
+        watchdog.onFrameRendered()
+        repeat(300) {
+            watchdog.onFrameQueued()
+            watchdog.onOutputReleased()
+            now += 100
+            assertFalse(watchdog.renderStalled())
+        }
+        repeat(20) { watchdog.onFrameQueued() }
+        now += 2_000
+        assertTrue(watchdog.renderStalled())
+    }
+
+    @Test
+    fun aLongReplayDoesNotUseUpTheTimeOfTheRecovery() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.onReplayed()
+        now = 9_000
+        assertFalse(watchdog.recoveryExpired())
+        watchdog.beginRecovery()
+        repeat(10) {
+            now += 1_000
+            watchdog.onReplayed()
+            assertFalse(watchdog.recoveryExpired())
+        }
+        now += 5_000
         assertTrue(watchdog.recoveryExpired())
     }
 
@@ -169,5 +203,93 @@ class MirrorFrameGateTest {
 
         gate.clearAll()
         assertNull(gate.getCachedCodecConfig())
+    }
+
+    @Test
+    fun discardedOutputDoesNotConfirmTheFirstPictureOrRecovery() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.awaitFirstFrame()
+        repeat(20) {
+            watchdog.onFrameQueued()
+            watchdog.onOutputReleased(show = false)
+            now += 100
+        }
+        assertTrue(watchdog.renderStalled())
+        watchdog.beginRecovery()
+        watchdog.onOutputReleased(show = false)
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+        watchdog.onFrameRendered()
+        assertFalse(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun returningToTheScreenRequiresFreshRenderConfirmation() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.onFrameRendered()
+        repeat(16) { watchdog.onFrameQueued() }
+        now += 10_000
+        watchdog.awaitFirstFrame()
+        assertFalse(watchdog.renderStalled())
+        repeat(8) { watchdog.onFrameQueued() }
+        now += 2_000
+        watchdog.onOutputReleased()
+        assertTrue(watchdog.renderStalled())
+    }
+
+    @Test
+    fun returningScreenGetsItsOwnDeadlineAfterRecoveryWhileHidden() {
+        var now = 100L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.beginRecovery()
+        now += 6_000
+        watchdog.awaitFirstFrame()
+        assertFalse(watchdog.recoveryExpired())
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun delayedReportFromOldScreenCannotConfirmTheNewScreen() {
+        var now = 100L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.hideScreen()
+        assertFalse(watchdog.onFrameRendered(100))
+        watchdog.awaitFirstFrame(200)
+        assertFalse(watchdog.onFrameRendered(199))
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+        assertTrue(watchdog.onFrameRendered(200))
+        assertFalse(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun affectedFireStickReleasesTheDecoderInsteadOfSwitchingSurfaces() {
+        assertFalse(canKeepMirrorDecoder("AFTKM"))
+        assertTrue(canKeepMirrorDecoder("onn 4K"))
+    }
+
+    @Test
+    fun replayRebuildsReferencesWithoutShowingThePastAgain() {
+        val replay = MirrorReplay()
+        val followed = MirrorFrameGate.FLAG_FOLLOWED
+        for (arrival in 1L..600L) assertFalse(replay.decodeOnly(arrival, followed))
+        repeat(2) {
+            assertTrue(replay.decodeOnly(1, followed or MirrorFrameGate.FLAG_KEY_FRAME))
+            for (arrival in 2L..599L) assertTrue(replay.decodeOnly(arrival, followed))
+        }
+        assertFalse(replay.decodeOnly(600, 0))
+        assertFalse(replay.decodeOnly(601, followed))
+    }
+
+    @Test
+    fun neverSuppressAStillScreenOrGuessWhenArrivalIsMissing() {
+        val replay = MirrorReplay()
+        assertFalse(replay.decodeOnly(500, 0))
+        assertFalse(replay.decodeOnly(0, MirrorFrameGate.FLAG_FOLLOWED))
+        assertFalse(replay.decodeOnly(100, 0))
+        assertFalse(replay.decodeOnly(500, MirrorFrameGate.FLAG_FOLLOWED))
     }
 }

@@ -5,6 +5,7 @@ import android.hardware.display.DisplayManager
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.view.Display
+import com.tvplayair.receiver.video.hardwareVideoDecoder
 
 internal data class MirrorDisplayProfile(
     val width: Int,
@@ -20,7 +21,7 @@ internal data class MirrorDisplayProfile(
                 ?.getDisplay(Display.DEFAULT_DISPLAY)?.supportedModes.orEmpty()
             val decoders = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }
                 .getOrDefault(emptyArray())
-                .filter { !it.isEncoder && it.isHardwareAccelerated }
+                .filter { !it.isEncoder && it.hardwareVideoDecoder }
 
             return select(maxWidth, maxHeight, allowHevc) { profile ->
                 val fitsDisplay = if (modes.isEmpty()) profile.height <= 1080 && profile.fps == 30

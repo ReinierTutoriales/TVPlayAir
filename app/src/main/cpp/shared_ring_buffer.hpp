@@ -11,9 +11,37 @@
 #include <unistd.h>
 #ifdef __ANDROID__
 #include <android/sharedmem.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
 #endif
 
 namespace tvplayair {
+
+#ifdef __ANDROID__
+// Android 7 has the same memory device, but its functions are public only since Android 8.
+constexpr int kAshmemIoc = 0x77;
+
+inline int createSharedMemory(const char* name, size_t bytes) {
+    if (__builtin_available(android 26, *)) return ASharedMemory_create(name, bytes);
+    const int fd = ::open("/dev/ashmem", O_RDWR | O_CLOEXEC);
+    if (fd >= 0 && ::ioctl(fd, _IOW(kAshmemIoc, 3, size_t), bytes) < 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+inline size_t sharedMemoryBytes(int fd) {
+    if (__builtin_available(android 26, *)) return ASharedMemory_getSize(fd);
+    const int bytes = ::ioctl(fd, _IO(kAshmemIoc, 4), nullptr);
+    return bytes < 0 ? 0 : static_cast<size_t>(bytes);
+}
+#else
+inline size_t sharedMemoryBytes(int fd) {
+    struct stat st {};
+    return ::fstat(fd, &st) != 0 || st.st_size < 0 ? 0 : static_cast<size_t>(st.st_size);
+}
+#endif
 
 static_assert(std::atomic<uint32_t>::is_always_lock_free,
               "SPSC requiere atomics lock-free");
@@ -71,19 +99,10 @@ public:
         if (mapping_) {
             detach();
         }
-#ifdef __ANDROID__
-        const size_t fdSize = ASharedMemory_getSize(fd);
-        if (fdSize < bytes) {
+        if (sharedMemoryBytes(fd) < bytes) {
             ::close(fd);
             return false;
         }
-#else
-        struct stat st {};
-        if (::fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(bytes)) {
-            ::close(fd);
-            return false;
-        }
-#endif
         void* mapped = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         const int mapError = errno;
         ::close(fd);

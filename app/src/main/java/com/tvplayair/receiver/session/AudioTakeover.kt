@@ -7,9 +7,13 @@ package com.tvplayair.receiver.session
  * when another app starts music. Only sound that keeps arriving proves the change.
  */
 internal class AudioTakeover(private val nowMs: () -> Long) {
+    class Decision
+
+    private var pending: Decision? = null
     private var superseded = false
     private var videoPlaying = false
     private var videoStartedAtMs = 0L
+    private var audioStartedDuringVideo = false
     private var describedAfterVideo = false
     private var audibleMs = 0.0
     private var lastAudibleAtMs = 0L
@@ -17,8 +21,10 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
 
     @Synchronized
     fun onVideoStarted() {
+        pending = null
         superseded = true
         videoPlaying = true
+        audioStartedDuringVideo = false
         audibleMs = 0.0
         describedAfterVideo = false
         videoStartedAtMs = nowMs()
@@ -36,25 +42,45 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
      */
     @Synchronized
     fun onAudioSession(ofMirroring: Boolean) {
+        pending = null
         mirrorSound = ofMirroring
+        audioStartedDuringVideo = videoPlaying && !ofMirroring
+        describedAfterVideo = false
         audibleMs = 0.0
     }
 
     /** The sender described what its audio session plays. With sound, that is a choice after the video. */
     @Synchronized
     fun onAudioDescribed() {
-        if (!videoPlaying || describedAfterVideo || nowMs() - videoStartedAtMs < DESCRIPTION_SETTLE_MS) return
+        if (!videoPlaying || describedAfterVideo || mirrorSound) return
+        // An existing stream can describe its old song late. A new transport may describe it only once.
+        if (!audioStartedDuringVideo && nowMs() - videoStartedAtMs < DESCRIPTION_SETTLE_MS) return
         describedAfterVideo = true
         audibleMs = 0.0
     }
 
-    /** Returns true once, when the audio must be presented and any video must end. */
+    /** A seek keeps the track description, but only new audio may displace the video. */
     @Synchronized
-    fun onPcm(peak: Int, durationMs: Double): Boolean {
-        if (!superseded || peak < AUDIBLE_PEAK || (videoPlaying && mirrorSound)) return false
+    fun onAudioFlush() {
+        pending = null
+        audibleMs = 0.0
+    }
+
+    @Synchronized
+    fun onAudioStopped() {
+        onAudioFlush()
+        describedAfterVideo = false
+        audioStartedDuringVideo = false
+    }
+
+    /** Reserve one handoff without taking the playback lock on the decoder thread. */
+    @Synchronized
+    fun onPcm(peak: Int, durationMs: Double): Decision? {
+        if (pending != null || !superseded || peak < AUDIBLE_PEAK || (videoPlaying && mirrorSound)) return null
         val now = nowMs()
         // Audio that the sender had already buffered can still arrive.
-        if (videoPlaying && !describedAfterVideo && now - videoStartedAtMs < SETTLE_MS) return false
+        val guardMs = if (describedAfterVideo) DESCRIPTION_SETTLE_MS else SETTLE_MS
+        if (videoPlaying && now - videoStartedAtMs < guardMs) return null
         if (now - lastAudibleAtMs > MAX_GAP_MS) audibleMs = 0.0
         lastAudibleAtMs = now
         audibleMs += durationMs
@@ -63,7 +89,15 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
             describedAfterVideo -> DESCRIBED_MS
             else -> OVER_VIDEO_MS
         }
-        if (audibleMs < neededMs) return false
+        if (audibleMs < neededMs) return null
+        return Decision().also { pending = it }
+    }
+
+    /** Called under the playback lock, so a later video cannot start between validation and handoff. */
+    @Synchronized
+    fun claim(decision: Decision): Boolean {
+        if (pending !== decision) return false
+        pending = null
         superseded = false
         videoPlaying = false
         return true

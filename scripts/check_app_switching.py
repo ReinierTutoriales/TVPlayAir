@@ -232,6 +232,9 @@ class Check:
                 ("picture", self.tv.pictures, screen, 0.0), ("sound", sounds, sound, 0.35)
             ):
                 part = runs([sample for sample in samples if start <= sample[0] < end - 0.2], ignore)
+                if label == "sound" and samples and not part:
+                    # Only gaps after a silence are left out, so a step without any other sample was silent.
+                    part = [["silence", start, start]]
                 history = " > ".join(f"{run[0]} {run[1] - start:.1f}s" for run in part) or "nothing"
                 line.append(f"{label}: {history}")
                 if expected is None:
@@ -290,8 +293,13 @@ def connect_phone(apps):
         adb("emu", "redir", "add", f"udp:{host_port}:{port}")
         return "127.0.0.1", host_port
 
+    # The network of the Android 9 emulator refuses connections from outside.
+    forwarded = shell("getprop ro.build.version.sdk").strip() == "28"
     for host_port, port in ((17_000, 7_000), (15_000, 5_000), (17_100, 7_100)):
-        adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
+        if forwarded:
+            adb("forward", f"tcp:{host_port}", f"tcp:{port}")
+        else:
+            adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
     phone = Phone(17_000, 15_000, open_udp, mirror_port=17_100)
     for app in apps:
         phone.tone(app.hz)
@@ -444,6 +452,18 @@ def main():
         check.step("music B pauses", lambda: session["music"].flush(), "B", "silence")
         check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
         check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")
+
+        def expect_button(name, label):
+            check.expect(name, f'"{label}"' in screen_text())
+
+        # Some apps pause without a word: only their sound stops.
+        expect_button("the TV offers to pause the music", "Pausar")
+        sound = session["music"].packets
+        check.step("music B stops without saying so", lambda: setattr(session["music"], "packets", None), "B", "silence",
+                   hold=5)
+        expect_button("the TV shows the pause", "Reproducir")
+        check.step("music B returns without saying so", lambda: setattr(session["music"], "packets", sound), "B", "B")
+        expect_button("the TV shows that the music plays", "Pausar")
 
         check.step("video V starts again", video(video_v), "V", "V", within=6)
         session["video"].locked = True

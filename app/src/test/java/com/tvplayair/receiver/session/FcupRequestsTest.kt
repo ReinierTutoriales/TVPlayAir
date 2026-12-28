@@ -333,4 +333,40 @@ class FcupRequestsTest {
     fun knownLimitALateSecondAnswerWithoutIdCanRepeatThePreviousList() {
         assertEquals(listOf(1, 2, 2), versionsWithLateSecondAnswers(withId = false))
     }
+
+    @Test
+    fun losingTheActiveChannelRetriesOnAnAlreadyOpenFallback() {
+        val events = AirPlayPlaybackEvents()
+        val requests = FcupRequests()
+        val app = AirPlayPlaybackEvents.SessionKey("phone", "app")
+        val primary = AirPlayPlaybackEvents.Channel(app, java.net.Socket())
+        val fallback = AirPlayPlaybackEvents.Channel(app.copy(appleSessionId = null), java.net.Socket())
+        events.start(app) { requests.reset(it) }
+        events.attach(primary)
+        events.attach(fallback)
+        val pending = requests.acquire(1, videoUrl) { events.sendFcupRequest(videoUrl, it) }!!
+        assertTrue(fallback.events.isEmpty())
+        events.detach(primary) {
+            requests.askAllAgain().forEach { events.sendFcupRequest(it.url, it.id) }
+        }
+        events.detach(primary) { error("A second detach cannot retry again") }
+        assertTrue(events.reverseSignal(1)!!.isDone)
+        assertEquals(listOf(pending.id), fallback.events.mapNotNull { it.fcupRequestId })
+        events.clear()
+    }
+
+    @Test
+    fun anotherAppCannotReceivePendingRequestsOnDisconnect() {
+        val events = AirPlayPlaybackEvents()
+        val app = AirPlayPlaybackEvents.SessionKey("phone", "app")
+        val primary = AirPlayPlaybackEvents.Channel(app, java.net.Socket())
+        val other = AirPlayPlaybackEvents.Channel(app.copy(appleSessionId = "other"), java.net.Socket())
+        events.start(app)
+        events.attach(primary)
+        events.attach(other)
+        events.detach(primary) { error("Unrelated session") }
+        assertFalse(events.reverseSignal(1)!!.isDone)
+        assertTrue(other.events.isEmpty())
+        events.clear()
+    }
 }

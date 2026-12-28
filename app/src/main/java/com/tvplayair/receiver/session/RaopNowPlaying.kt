@@ -113,6 +113,10 @@ internal class RaopNowPlayingSession(
     private var progressRange: RaopProgressRange? = null
     // The song that the current progress describes, or null while its title has not arrived.
     private var progressTrack: RaopTrack? = null
+    private var soundArrives = true
+    // The position that continues when the sound returns, or null if it does not wait for sound.
+    private var waitingForSound: RaopProgress? = null
+    private var soundJustStopped = false
 
     /**
      * Reserves the item that a cover belongs to before the cover is decoded. The cover can arrive
@@ -136,6 +140,7 @@ internal class RaopNowPlayingSession(
         // The next app can restart its clock below the previous one on the same session.
         timestamp = null
         trackTimestampUnconfirmed = false
+        waitingForSound = null
         val progress = current.progress
         if (progress?.running == true) {
             // Pause and seek both start with FLUSH. New progress restarts the clock.
@@ -163,8 +168,41 @@ internal class RaopNowPlayingSession(
         progressTrack = current.track.takeUnless { describesNextItem }
         // Live streams have no usable length.
         val progress = if (length < 1_000L) null
-            else RaopProgress(range.positionMs, length, updatedAtMs = nowMs(), running = true)
+            else RaopProgress(range.positionMs, length, updatedAtMs = nowMs(), running = soundArrives)
+        // Some senders keep reporting progress for a while after a pause.
+        waitingForSound = progress.takeUnless { soundArrives }
+        soundJustStopped = false
         current = current.copy(progress = progress)
+        show(current)
+    }
+
+    /** Some senders pause without a FLUSH. Only the missing sound shows it. */
+    @Synchronized
+    fun onSoundStopped(source: Any, quietMs: Long) {
+        if (owner !== source) return
+        soundArrives = false
+        val progress = current.progress?.takeIf { it.running } ?: return
+        val paused = progress.pausedAt(maxOf(progress.updatedAtMs, nowMs() - quietMs))
+        waitingForSound = paused
+        soundJustStopped = true
+        current = current.copy(progress = paused)
+        show(current)
+    }
+
+    /** [lostMs] is the part of the song that the network lost. After a pause nothing is lost. */
+    @Synchronized
+    fun onSoundReturned(source: Any, lostMs: Long) {
+        if (owner !== source) return
+        soundArrives = true
+        val waiting = waitingForSound ?: return
+        waitingForSound = null
+        if (current.progress !== waiting) return
+        val positionMs = waiting.positionMs + if (soundJustStopped) lostMs else 0L
+        current = current.copy(
+            progress = waiting.copy(
+                positionMs = positionMs.coerceAtMost(waiting.durationMs), updatedAtMs = nowMs(), running = true
+            )
+        )
         show(current)
     }
 
@@ -178,6 +216,8 @@ internal class RaopNowPlayingSession(
         itemLengthMs = null
         progressRange = null
         progressTrack = null
+        soundArrives = true
+        waitingForSound = null
         current = RaopNowPlaying(remote = remote)
         onActivated()
         show(current)
@@ -262,6 +302,7 @@ internal class RaopNowPlayingSession(
         itemLengthMs = null
         progressRange = null
         progressTrack = null
+        waitingForSound = null
         current = RaopNowPlaying()
         show(null)
     }

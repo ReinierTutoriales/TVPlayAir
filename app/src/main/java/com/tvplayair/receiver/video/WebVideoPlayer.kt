@@ -2,6 +2,7 @@ package com.tvplayair.receiver.video
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -41,6 +42,7 @@ import com.tvplayair.receiver.diagnostics.PLAYBACK_DIAGNOSTICS_TAG
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.IOException
+import java.util.Locale
 
 /**
  * Direct 4K HDR web video player backed by Media3 ExoPlayer on a native SurfaceView.
@@ -309,6 +311,19 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             .build()
     }
 
+    /**
+     * An app that sends its own playlists marks the audio that the person chose on the phone as the default one.
+     * The language of the TV only decides for the other videos.
+     */
+    private fun preferAudioLanguage(exo: ExoPlayer, url: String) {
+        val uri = Uri.parse(url)
+        val chosenOnPhone = FcupLoadErrorHandlingPolicy.isFcupPlaylist(uri.host, uri.path)
+        val language = Locale.getDefault().language.takeIf { it.isNotBlank() && !chosenOnPhone }
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(language)
+            .build()
+    }
+
     private fun reportAudioReady(player: Player) {
         val id = playbackId ?: return
         if (player.currentMediaItem?.mediaId == id.toString() &&
@@ -395,14 +410,10 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { created ->
-                val preferredLanguage = java.util.Locale.getDefault().language.takeIf { it.isNotBlank() }
-                if (preferredLanguage != null) {
-                    created.trackSelectionParameters = created.trackSelectionParameters
-                        .buildUpon()
-                        .setPreferredAudioLanguage(preferredLanguage)
-                        .setPreferredTextLanguage(preferredLanguage)
-                        .build()
-                }
+                // The TV does not show subtitles, so it must not download them.
+                created.trackSelectionParameters = created.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
                 created.addListener(playerListener)
                 created.addAnalyticsListener(videoEvents)
                 player = created
@@ -497,6 +508,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         firstFrameLogged = false
         recovery.reset()
         preferVideoMimeType(exo)
+        preferAudioLanguage(exo, video.url)
         endedWithError = false
         diagnostics.start(video.playbackId)
         exo.setVideoSurfaceView(surface)

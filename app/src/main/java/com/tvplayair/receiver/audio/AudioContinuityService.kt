@@ -1,6 +1,5 @@
 package com.tvplayair.receiver.audio
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,10 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.tvplayair.receiver.MainActivity
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.control.DacpCommand
@@ -147,18 +150,20 @@ class AudioContinuityService : Service() {
     private fun promoteToForeground() {
         if (inForeground) return
         val channelId = "tvplayair_audio_continuity"
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(channelId, getString(R.string.audio_airplay), NotificationManager.IMPORTANCE_LOW)
-        )
-        val notification = Notification.Builder(this, channelId)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, getString(R.string.audio_airplay), NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_receiver_notification)
             .setContentTitle("TVPlayAir")
             .setContentText(getString(R.string.audio_airplay))
             .setContentIntent(openScreen())
             .setOngoing(true)
             .build()
-        startForeground(1002, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        ServiceCompat.startForeground(this, 1002, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         inForeground = true
     }
 
@@ -219,7 +224,8 @@ class AudioContinuityService : Service() {
             consumer = audio
             audioGeneration = generation
             return runCatching {
-                context.startForegroundService(
+                ContextCompat.startForegroundService(
+                    context,
                     Intent(context, AudioContinuityService::class.java)
                         .setAction(ACTION_HOST)
                         .putExtra(EXTRA_HANDOFF_ID, handoffId)

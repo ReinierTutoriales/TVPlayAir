@@ -341,6 +341,8 @@ internal class RaopRtpJitterBuffer(
 class RaopAudioRtpReceiver(
     private val payloadObserver: ((ByteArray, Int) -> Unit)? = null,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val onSoundStopped: (owner: Any, quietMs: Long) -> Unit = { _, _ -> },
+    private val onSoundReturned: (owner: Any, lostMs: Long) -> Unit = { _, _ -> },
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> }
 ) {
     companion object {
@@ -350,6 +352,8 @@ class RaopAudioRtpReceiver(
         const val DEFAULT_TIMING_PORT = 6002
         private const val MAX_UDP_PACKET = 4096
         private const val GAP_POLL_MS = 20
+        private const val QUIET_MS = 1_500
+        private const val MAX_LOST_PACKETS = 7_500 // About a minute.
 
         internal fun buildRetransmitRequest(firstSeq: Int, count: Int): ByteArray {
             val seq = firstSeq and 0xFFFF
@@ -399,6 +403,12 @@ class RaopAudioRtpReceiver(
         val controlSocket: DatagramSocket?,
         val closed: AtomicBoolean = AtomicBoolean(false)
     ) {
+        // Confined to the thread that receives the audio.
+        var lastPacket: RtpAudioPacket? = null
+        var lastPacketMs = 0L
+        var samplesPerPacket = 0L
+        var quiet = false
+
         fun close() {
             closed.set(true)
             runCatching { audioSocket?.close() }
@@ -540,10 +550,12 @@ class RaopAudioRtpReceiver(
         }
     }
 
-    fun onFlush(owner: Any?, newGeneration: Int, flushSeq: Int?) {
+    fun onFlush(owner: Any?, newGeneration: Int, flushSeq: Int?, onAccepted: () -> Unit = {}) {
         synchronized(decodeLock) {
             val current = activeTransport ?: return
             if (current.closed.get() || (owner != null && current.owner !== owner)) return
+            // Invalidate the old PCM decision before the next generation can produce sound.
+            onAccepted()
             current.generation = newGeneration
             clockAnchor = null
             jitterBuffer.reset(initialSeq = flushSeq, preserveActiveSsrc = true)
@@ -661,10 +673,15 @@ class RaopAudioRtpReceiver(
             packet.length = rxBuf.size
             try {
                 // Only an open gap needs a timer, because the next packet may never come.
-                udp.soTimeout = if (jitterBuffer.hasGap()) GAP_POLL_MS else 0
+                udp.soTimeout = when {
+                    jitterBuffer.hasGap() -> GAP_POLL_MS
+                    session.lastPacket == null || session.quiet -> 0
+                    else -> QUIET_MS
+                }
                 udp.receive(packet)
             } catch (_: SocketTimeoutException) {
                 releaseOverduePackets(session)
+                noticeQuiet(session)
                 continue
             } catch (error: IOException) {
                 if (!udp.isClosed && !session.closed.get()) {
@@ -688,7 +705,34 @@ class RaopAudioRtpReceiver(
         val parsed = RtpAudioPacketParser.parse(rxBuf, length) ?: return false
         // Audio data only; sync and retransmissions arrive on the control socket.
         if (parsed.payloadType != 96) return false
+        noticeSound(session, parsed)
         return enqueueRtpPacket(session, parsed, rxBuf)
+    }
+
+    /** Only an open session that already played can pause, so this needs no timer while the TV waits. */
+    internal fun noticeQuiet(session: TransportSession) {
+        val quietMs = nowMs() - session.lastPacketMs
+        if (session.lastPacket == null || session.quiet || quietMs < QUIET_MS) return
+        session.quiet = true
+        session.owner?.let { onSoundStopped(it, quietMs) }
+    }
+
+    private fun noticeSound(session: TransportSession, packet: RtpAudioPacket) {
+        val previous = session.lastPacket
+        session.lastPacket = packet
+        session.lastPacketMs = nowMs()
+        val skipped = if (previous == null) 0 else (packet.sequenceNumber - previous.sequenceNumber) and 0xFFFF
+        val samples = if (previous == null) 0L else (packet.timestamp - previous.timestamp) and 0xFFFF_FFFFL
+        if (previous != null && !session.quiet) {
+            if (skipped == 1) session.samplesPerPacket = samples
+            return
+        }
+        session.quiet = false
+        // The sender numbers each packet that it sends, so a jump means that they were lost. Its clock also
+        // runs while it pauses, so the time that was lost comes from the packets.
+        val lostSamples = if (skipped in 2..MAX_LOST_PACKETS) minOf(samples, skipped * session.samplesPerPacket) else 0L
+        val sampleRate = clockSampleRate.takeIf { it > 0 } ?: 44_100
+        session.owner?.let { onSoundReturned(it, lostSamples * 1_000L / sampleRate) }
     }
 
     private fun logSenderClockSample(rtpTimestamp: Long, generation: Int) {

@@ -437,3 +437,20 @@ No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCU
 **Límite conocido, sin corregir:** sin identificador, si la segunda respuesta a la recarga repetida llega cuando ya ha empezado otra recarga, esa otra recibe la lista anterior (1, 2, 2 en vez de 1, 2, 3). Con identificador no ocurre. `FcupRequestsTest` fija ambos casos. No se añaden más reglas hasta saber con la puerta 43 si el iPhone contesta sin identificador.
 
 El olvido de Android se midió en el emulador con `check_many_ipv6.sh`: 3 de 12 cortes de Wi-Fi. En uno de ellos el registro del sistema y los paquetes muestran que `_raop` no llegó a anunciarse. El emulador pasa a su red móvil durante el corte, así que equivale a una TV con otra red de respaldo, no a una que solo tiene Wi-Fi.
+
+## Pausas, idioma y anuncio (2026-12-28)
+
+Cuatro fallos o riesgos corregidos con código propio. Validación en el TV: puertas 46 a 49 **pendientes**.
+
+| Situación | Antes | Ahora | Por qué así |
+|---|---|---|---|
+| Una app pausa la música sin enviar `FLUSH` | La TV mostraba «reproduciendo» y la barra avanzaba | Pausa a los 1,5 s sin sonido, en la posición del último sonido | No hay un temporizador en reposo. El número de paquete distingue una pausa de una red caída, y en ese caso la barra recupera lo perdido |
+| Idioma del audio elegido en el móvil | La TV ponía el suyo | Se respeta el que la lista marca como elegido | Solo en listas que sirve el móvil. En los demás vídeos sigue mandando el idioma de la TV |
+| Android deja de anunciar el servicio al cabo de horas | La TV desaparecía de la lista hasta reiniciar la app | Se comprueba cada 15 min. Si falta dos veces, o si Android no contesta al registrarla, la app se anuncia por sí misma | No se vuelve a registrar una y otra vez, ni se toca en equipos que nunca se ven a sí mismos |
+| Vídeos web en Android 7 | Fallaban los sitios con certificados que ese Android no conoce | La app incluye esos dos certificados raíz | Solo en Android 7. No se aceptan certificados sin comprobar |
+
+`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. En `check_many_ipv6.sh`, tras un corte de Wi-Fi, Android 14 dejó de contestar sobre `_raop` durante un minuto pese a tres registros nuevos. Ahora la app toma el relevo a los 15 s. No se han reproducido el olvido al cabo de horas ni los certificados de Android 7.
+
+También se probó pedir al decodificador de la duplicación una velocidad de 120 o 60 imágenes/s y se **descartó**: no hay una mejora medida, y las dos pasadas del ritmo a 60 imágenes/s salieron en rojo. La misma prueba ya fallaba a veces sin ese cambio, así que no se le puede atribuir. Reabrir solo con una medida en un TV real.
+
+También se retiraron dos órdenes de volumen que nadie enviaba y la preferencia de idioma de unos subtítulos que la TV no muestra.

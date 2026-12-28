@@ -3,6 +3,7 @@ package com.tvplayair.receiver.video
 import kotlin.math.abs
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,5 +88,41 @@ class MirrorFrameClockTest {
         clock.onDecoded(90 * ms, 1L)
         clock.onDecoded(900 * ms, 2L)
         assertEquals(before + 50 * ms, clock.leadNs)
+    }
+
+    @Test
+    fun losingSoundDoesNotLeaveThePictureWaitingForSeconds() {
+        val offset = 10_000 * ms - phoneStartUs * 1_000 + 780 * ms
+        var sound = offset
+        val clock = MirrorFrameClock { sound }
+        clock.showAtNs(phoneStartUs, 10_000 * ms)
+        sound = Long.MIN_VALUE
+        var previous = 0L
+        for (index in 1..120) {
+            val arrival = 10_000 * ms + index * 16_667_000L
+            val shown = checkNotNull(clock.showAtNs(phoneStartUs + index * 16_667L, arrival))
+            assertTrue(shown > previous)
+            if (index <= 12) assertTrue(shown - arrival >= 750 * ms)
+            if (index == 120) assertTrue(shown - arrival <= MirrorFrameClock.MAX_DELAY_NS)
+            previous = shown
+        }
+    }
+
+    @Test
+    fun aSlowTvLeavesOutLatePicturesInsteadOfFallingBehind() {
+        fun skips(lateMs: Long, sinceLastMs: Long, followed: Boolean = true) =
+            skipsLatePicture(10_000 * ms, (10_000 - lateMs) * ms, 9_000 * ms, (10_000 - sinceLastMs) * ms, followed)
+        assertFalse(skips(lateMs = -20, sinceLastMs = 16))
+        assertFalse(skips(lateMs = 20, sinceLastMs = 16))
+        assertTrue(skips(lateMs = 40, sinceLastMs = 16))
+        // The newest picture may be all that a still phone sends, and a TV that never catches up has to move.
+        assertFalse(skips(lateMs = 400, sinceLastMs = 16, followed = false))
+        assertFalse(skips(lateMs = 400, sinceLastMs = 70))
+    }
+
+    @Test
+    fun withoutAClockOnlyAnOldPictureIsLeftOut() {
+        assertFalse(skipsLatePicture(10_000 * ms, null, 9_800 * ms, 9_990 * ms, followed = true))
+        assertTrue(skipsLatePicture(10_000 * ms, null, 9_700 * ms, 9_990 * ms, followed = true))
     }
 }

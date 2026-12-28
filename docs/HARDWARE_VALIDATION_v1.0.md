@@ -60,3 +60,7 @@ Screen mirroring is enabled (`SCREEN_MIRRORING_ENABLED = true`), so gates 2 and 
 | **43. Wi-Fi cut during a video** | Turn the Wi-Fi of the iPhone off for 10 seconds during a video from an app that sends its playlists through the phone, and seek in a live video. Save `adb logcat -s AirPlayDirectHttpServer`: it shows whether the responses have an id | `PENDING` | |
 | **44. Mirrored film** | Mirror a film with sound for 5 minutes: no jumps, lips match the voice. Then photograph Settings → Status → Last mirroring | `PENDING` | |
 | **45. Video after video while mirroring** | Swipe through ten videos of an app and turn the phone during three of them: no black screen between them, and the sound returns with the picture | `PENDING` | |
+| **46. Pause without notice** | Pause the music in three different apps, wait 10 seconds and continue: the TV shows the pause within 2 seconds, and the time stops and continues with the sound | `PENDING` | |
+| **47. Language of a web video** | Choose another audio language in an app that sends its playlists through the phone: the TV plays that language | `PENDING` | |
+| **48. Receiver visible for days** | Leave the TV on for a day without restarting the app: the iPhone still finds it. If it does not, save `adb logcat -s MdnsAdvertiser` | `PENDING` | |
+| **49. Web video on Android 7** | Only on a TV with Android 7: open a web video from three sites | `PENDING` | |

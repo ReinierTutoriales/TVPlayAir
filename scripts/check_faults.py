@@ -108,6 +108,12 @@ def make_media(folder):
     h264 = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
     hls("blue", "blue", 660, *h264)
     hls("yellow", "yellow", 550, *h264)
+    for name, source, stream in (("picture", "blue", "v"), ("chosen", "blue", "a"), ("other", "yellow", "a")):
+        subprocess.run([
+            "ffmpeg", "-loglevel", "error", "-y", "-i", str(folder / f"{source}.m3u8"), "-map", f"0:{stream}",
+            "-c", "copy", "-f", "hls", "-hls_time", str(SEGMENT), "-hls_playlist_type", "vod",
+            "-hls_segment_filename", str(folder / f"{name}%d.ts"), str(folder / f"{name}.m3u8"),
+        ], check=True)
     # The playlist promises HEVC of 640x360, but the picture is larger than the decoder accepts.
     hls("odd", "magenta", 550, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
         "-pix_fmt", "yuv420p", size="8192x4320", rate=2, seconds=8)
@@ -161,6 +167,26 @@ def phone_playlists(folder, playback, name):
             '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\nmlhls://localhost/mediadata.m3u8\n',
         "mlhls://localhost/mediadata.m3u8": media,
     }
+
+
+def dubbed_playlists(folder, playback):
+    """A video in two languages. The person chose the one that is not the language of the TV."""
+    def audio(language, name, chosen):
+        return (f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="{language}",LANGUAGE="{language}",AUTOSELECT=YES,'
+                f'DEFAULT={"YES" if chosen else "NO"},URI="mlhls://localhost/{name}.m3u8"\n')
+
+    lists = {
+        f"mlhls://localhost/{name}.m3u8": re.sub(
+            r"^(\w+\d+\.ts)$", rf"http://10.0.2.2:{MEDIA_PORT}/{playback}/\1", (folder / f"{name}.m3u8").read_text(),
+            flags=re.M
+        ) for name in ("picture", "chosen", "other")
+    }
+    lists["mlhls://localhost/master.m3u8"] = (
+        "#EXTM3U\n" + audio("en", "other", False) + audio("es", "chosen", True) +
+        '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="sound"\n'
+        "mlhls://localhost/picture.m3u8\n"
+    )
+    return lists
 
 
 def check_playlists(tv, check, server, phone, media, plays):
@@ -245,6 +271,12 @@ def check_playlists(tv, check, server, phone, media, plays):
     time.sleep(3)
     check.expect("the phone controls the video after the Wi-Fi", abs(video.position() - paused) < 0.3,
                  f"{paused:.1f}s > {video.position():.1f}s")
+
+    def dubbed():
+        video.playlists = dubbed_playlists(media, next(plays))
+        video.play(first)
+
+    check.step("the TV plays the language that the person chose on the phone", dubbed, "V", "V", within=8, hold=12)
     video.end()
     time.sleep(10)
 

@@ -1,6 +1,5 @@
 #include <jni.h>
 #include <android/log.h>
-#include <android/sharedmem.h>
 #include <cerrno>
 #include <unistd.h>
 
@@ -17,7 +16,7 @@ tvplayair::SharedRingBuffer gConsumerAudio;
 
 int createProducerBuffer(const char* name, size_t bytes, uint32_t capacity,
                          uint32_t payloadCapacity, tvplayair::SharedRingBuffer& ring) {
-    const int fd = ASharedMemory_create(name, bytes);
+    const int fd = tvplayair::createSharedMemory(name, bytes);
     if (fd < 0) return -1;
     const int mappingFd = ::dup(fd);
     if (mappingFd < 0 || !ring.mapFd(mappingFd, bytes, true, capacity, payloadCapacity)) {

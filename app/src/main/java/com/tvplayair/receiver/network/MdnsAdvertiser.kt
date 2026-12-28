@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -122,8 +123,10 @@ class MdnsAdvertiser(
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
         private const val SLOW_RETRY_MS = 30_000L
         private const val VERIFY_TIMEOUT_MS = 10_000L
+        private const val CHECK_INTERVAL_MS = 15 * 60_000L
         // Android needs about 1 s to check that nobody else on the network has the name.
         private const val REGISTER_TIMEOUT_MS = 5_000L
+        private const val MAX_UNANSWERED = 3
         // Each address adds about 110 bytes to an answer that Android limits to 1500.
         private const val MANY_IPV6_ADDRESSES = 6
 
@@ -156,6 +159,8 @@ class MdnsAdvertiser(
     private var link: LinkProperties? = null
     private var responder: MdnsResponder? = null
     private var responderAddress: Inet4Address? = null
+    // Android does not announce on this network, or stopped doing it.
+    private var systemMdnsFailed = false
 
     @Synchronized
     fun start(config: AirPlayAdvertiseConfig) {
@@ -223,7 +228,21 @@ class MdnsAdvertiser(
 
     private fun needsResponder(properties: LinkProperties?): Boolean =
         properties?.interfaceName != null && ipv4Address(properties) != null &&
-            overflowsSystemMdns(Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address })
+            (systemMdnsFailed || overflowsSystemMdns(
+                Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address }
+            ))
+
+    /** Returns whether the app takes over the announcement. */
+    private fun announceWithoutSystem(reason: String): Boolean {
+        if (responder != null || systemMdnsFailed) return false
+        // Phones cannot reach the TV through a mobile network.
+        val capabilities = activeNetwork?.let { connectivityManager?.getNetworkCapabilities(it) }
+        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) != false) return false
+        systemMdnsFailed = true
+        if (!needsResponder(link)) return false
+        reregister(reason)
+        return true
+    }
 
     private fun startResponder(config: AirPlayAdvertiseConfig) {
         val properties = link?.takeIf(::needsResponder) ?: return
@@ -252,6 +271,7 @@ class MdnsAdvertiser(
         if (networkCallback != null) return
         activeNetwork = cm.activeNetwork
         link = null
+        systemMdnsFailed = false
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 synchronized(this@MdnsAdvertiser) {
@@ -261,6 +281,7 @@ class MdnsAdvertiser(
                     if (activeNetwork == network) return
                     activeNetwork = network
                     link = null
+                    systemMdnsFailed = false
                     // Android announces a pending service on each network that appears. Removing it while
                     // it does can make Android forget the service that replaces it.
                     if (responder == null && advertisements.isNotEmpty() &&
@@ -349,8 +370,11 @@ class MdnsAdvertiser(
         private var listener: NsdManager.RegistrationListener? = null
         private var failures = 0
         private var verification: NsdManager.DiscoveryListener? = null
+        private var registeredName: String? = null
         private var announcedAgain = false
+        private var wasSeen = false
         private var registerTimeoutMs = REGISTER_TIMEOUT_MS
+        private var unanswered = 0
 
         /** Android has the service and has not said yet whether it is on the network. */
         var isPending = false
@@ -367,9 +391,22 @@ class MdnsAdvertiser(
             }
         }
 
+        /** Android can forget a service hours later without saying so. */
+        private val periodicCheck = Runnable {
+            synchronized(this@MdnsAdvertiser) {
+                if (advertisements[serviceType] === this && responder == null && !isPending) verify(registeredName)
+            }
+        }
+
         private val registerTimeout = Runnable {
             synchronized(this@MdnsAdvertiser) {
                 if (advertisements[serviceType] !== this || !isPending) return@synchronized
+                unanswered++
+                // An answer about the other service proves that this network takes them.
+                val otherAnswered = advertisements.values.any { it !== this && !it.isPending }
+                if (unanswered >= (if (otherAnswered) 2 else MAX_UNANSWERED) &&
+                    announceWithoutSystem("the system does not answer")
+                ) return@synchronized
                 Log.w(TAG, "Android does not answer about $serviceType; registering it again")
                 stop()
                 // Without a network that takes services there is no answer either.
@@ -379,6 +416,7 @@ class MdnsAdvertiser(
         }
 
         fun onNewNetwork() {
+            unanswered = 0
             registerTimeoutMs = REGISTER_TIMEOUT_MS
             awaitRegistration()
         }
@@ -410,6 +448,7 @@ class MdnsAdvertiser(
                     synchronized(this@MdnsAdvertiser) {
                         if (listener === this) {
                             registrationAnswered()
+                            unanswered = 0
                             Log.i(TAG, "Registered $serviceType as ${serviceInfo.serviceName}:${info.port}")
                             if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.AVAILABLE)
                             verify(serviceInfo.serviceName)
@@ -450,8 +489,9 @@ class MdnsAdvertiser(
         }
 
         /** Android can report a registration that never reaches the network, so look for it there. */
-        private fun verify(registeredName: String?) {
+        private fun verify(name: String?) {
             stopVerification()
+            registeredName = name
             val search = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(type: String) = Unit
                 override fun onDiscoveryStopped(type: String) = Unit
@@ -464,14 +504,18 @@ class MdnsAdvertiser(
                         Log.w(TAG, "Could not check $serviceType on the network (code=$errorCode)")
                         handler.removeCallbacks(verifyTimeout)
                         verification = null
+                        if (wasSeen) handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                     }
                 }
 
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                     synchronized(this@MdnsAdvertiser) {
-                        if (verification !== this || !isSameInstance(serviceInfo.serviceName, registeredName)) return
+                        if (verification !== this || !isSameInstance(serviceInfo.serviceName, name)) return
                         Log.i(TAG, "Confirmed $serviceType on the network")
                         stopVerification()
+                        wasSeen = true
+                        announcedAgain = false
+                        handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                     }
                 }
             }
@@ -481,15 +525,18 @@ class MdnsAdvertiser(
                 .onFailure {
                     Log.w(TAG, "Could not check $serviceType on the network", it)
                     verification = null
+                    if (wasSeen) handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                 }
         }
 
         /**
          * Announces once more. Some devices never see their own services, so a second miss keeps
-         * the registration: removing it again could hide a receiver that phones do see.
+         * the registration: removing it again could hide a receiver that phones do see. A device that
+         * did see them has a system that no longer announces, so the app does it instead.
          */
         private fun onNotSeen() {
             stopVerification()
+            if (announcedAgain && wasSeen && announceWithoutSystem("the system stopped announcing")) return
             if (announcedAgain) {
                 Log.w(TAG, "$serviceType is registered, but this device does not see it")
                 return
@@ -503,6 +550,7 @@ class MdnsAdvertiser(
 
         private fun stopVerification() {
             handler.removeCallbacks(verifyTimeout)
+            handler.removeCallbacks(periodicCheck)
             val search = verification ?: return
             verification = null
             runCatching { manager.stopServiceDiscovery(search) }
@@ -535,7 +583,10 @@ class MdnsAdvertiser(
         // The low-latency mode only works while the app is on screen. The high-performance mode keeps
         // Wi-Fi awake with the app minimized. Android 14 can replace it with the low-latency mode.
         @Suppress("DEPRECATION")
-        for (mode in intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)) {
+        val modes = if (Build.VERSION.SDK_INT >= 29) {
+            intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        } else intArrayOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        for (mode in modes) {
             runCatching {
                 wifiLocks += wifi.createWifiLock(mode, "TVPlayAir:Session$mode").apply {
                     setReferenceCounted(false)

@@ -203,6 +203,56 @@ class RaopUdpSessionIsolationTest {
     }
 
     @Test
+    fun `sound that stops is noticed once and tells a pause from a lost network`() {
+        var now = 0L
+        val changes = mutableListOf<String>()
+        val receiver = RaopAudioRtpReceiver(
+            payloadObserver = { _, _ -> },
+            nowMs = { now },
+            onSoundStopped = { _, quietMs -> changes += "quiet $quietMs" },
+            onSoundReturned = { _, lostMs -> changes += "sound $lostMs" }
+        )
+        try {
+            val iphone = InetAddress.getByName("192.168.1.50")
+            assertTrue(receiver.start(iphone, remoteControlPort = 55002, owner = Any(), generation = 1))
+            val transport = receiver.currentTransportForTest()!!
+            fun receive(seq: Int, rtpTime: Long) {
+                val packet = buildRtpAudioPacket(seq, rtpTime, 0x3333_4444L, byteArrayOf(1))
+                receiver.ingestAudioDatagram(transport, packet, packet.size, iphone)
+            }
+            now = 9_000L
+            receiver.noticeQuiet(transport)
+            assertEquals(emptyList<String>(), changes)
+            receive(65535, 352L)
+            now = 10_000L
+            receiver.noticeQuiet(transport)
+            assertEquals(listOf("sound 0"), changes)
+            changes.clear()
+
+            now = 10_500L
+            receiver.noticeQuiet(transport)
+            receiver.noticeQuiet(transport)
+            // The clock of the phone runs during a pause, but its packets keep their numbers.
+            receive(0, 352L + 441_000L)
+            receive(1, 352L + 441_352L)
+            assertEquals(listOf("quiet 1500", "sound 0"), changes)
+
+            now = 12_600L
+            receiver.noticeQuiet(transport)
+            receive(251, 352L + 441_352L + 88_000L)
+            assertEquals(listOf("quiet 2100", "sound 1995"), changes.drop(2))
+
+            // A pause of a minute that also lost a packet is still a pause.
+            now = 72_600L
+            receiver.noticeQuiet(transport)
+            receive(253, 352L + 441_352L + 88_000L + 2_646_000L)
+            assertEquals(listOf("quiet 60000", "sound 15"), changes.drop(4))
+        } finally {
+            receiver.stop()
+        }
+    }
+
+    @Test
     fun `case 3 - reused SSRC confirms on consecutive sequence across 65535 to 0 wrap`() {
         var currentGen = 1
         val decoded = mutableListOf<Pair<ByteArray, Int>>()
@@ -274,7 +324,14 @@ class RaopUdpSessionIsolationTest {
             assertTrue(receiver.ingestAudioDatagram(transport, beforeReset, beforeReset.size, iphone))
             assertEquals(2, decoded.single().second)
             decoded.clear()
-            receiver.onFlush(owner, newGeneration = currentGen, flushSeq = flushSeq)
+            var now = 0L
+            val takeover = AudioTakeover { now }
+            takeover.onVideoStarted()
+            now = 3_000
+            val queued = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+            receiver.onFlush(Any(), currentGen, flushSeq) { error("A different owner cannot flush the audio") }
+            receiver.onFlush(owner, currentGen, flushSeq, takeover::onAudioFlush)
+            assertFalse(takeover.claim(queued))
 
             // Same UDP transport and port remain active.
             assertSame(transport, receiver.currentTransportForTest())

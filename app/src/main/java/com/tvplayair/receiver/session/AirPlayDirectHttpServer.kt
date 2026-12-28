@@ -118,10 +118,9 @@ class AirPlayDirectHttpServer(
         Thread(runnable, "TVPlayAir-Takeover").apply { isDaemon = true }
     }
 
-    private fun presentAudio(replacedVideo: Long?) = synchronized(playbackEvents) {
+    private fun presentAudio(decision: AudioTakeover.Decision) = synchronized(playbackEvents) {
+        if (!audioTakeover.claim(decision)) return@synchronized
         val playing = playbackEvents.playingId()
-        // A video that started after this audio was heard keeps the TV.
-        if (playing != null && playing != replacedVideo) return@synchronized
         endedItem = null
         if (playing != null) {
             playbackEvents.yieldToAudio(playing) { id ->
@@ -142,18 +141,19 @@ class AirPlayDirectHttpServer(
         sharedGenerationId = generationId,
         httpConnectionHandler = ::handleHttpConnection,
         onPcm = { peak, durationMs ->
-            if (audioTakeover.onPcm(peak, durationMs)) {
-                val replacedVideo = playbackEvents.playingId()
+            audioTakeover.onPcm(peak, durationMs)?.let { decision ->
                 // Leave the UDP thread, which holds the decoder lock.
                 try {
-                    takeoverExecutor.execute { presentAudio(replacedVideo) }
+                    takeoverExecutor.execute { presentAudio(decision) }
                 } catch (_: RejectedExecutionException) {
                     Log.i(TAG, "Audio takeover ignored while the receiver stops")
                 }
             }
         },
         onAudioDescribed = audioTakeover::onAudioDescribed,
-        onAudioSession = audioTakeover::onAudioSession
+        onAudioSession = audioTakeover::onAudioSession,
+        onAudioStopped = audioTakeover::onAudioStopped,
+        onAudioFlush = audioTakeover::onAudioFlush
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
@@ -395,10 +395,7 @@ class AirPlayDirectHttpServer(
         key: AirPlayPlaybackEvents.SessionKey
     ) {
         val channel = AirPlayPlaybackEvents.Channel(key, socket)
-        playbackEvents.attach(channel) {
-            // Otherwise a video waits for the whole timeout after a short network failure.
-            fcupRequests.askAllAgain().forEach(::repeatFcupRequest)
-        }
+        playbackEvents.attach(channel, ::repeatPendingFcupRequests)
         try {
             socket.soTimeout = EVENT_ACK_TIMEOUT_MS
             val cseq = currentRequestCSeq.get()
@@ -446,7 +443,7 @@ class AirPlayDirectHttpServer(
                 if (event.closeAfterDelivery) break
             }
         } finally {
-            playbackEvents.detach(channel)
+            playbackEvents.detach(channel, ::repeatPendingFcupRequests)
         }
     }
 
@@ -534,6 +531,10 @@ class AirPlayDirectHttpServer(
             Log.i(TAG, "Ignoring unmatched FCUP response id=$reqId")
         }
         return true
+    }
+
+    private fun repeatPendingFcupRequests() {
+        fcupRequests.askAllAgain().forEach(::repeatFcupRequest)
     }
 
     private fun repeatFcupRequest(request: FcupRequests.Request) {

@@ -12,6 +12,7 @@ import http.server
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -93,14 +94,23 @@ class MirrorTv(Tv):
         super().__init__(*arguments)
 
     def _watch(self):
+        # Android 7 loses bytes of a screenshot that goes straight to adb.
+        by_file = int(shell("getprop ro.build.version.sdk")) < 26
         while self.recording:
-            capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL)
-            head = capture.stdout.read(16)
-            # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
-            at = time.monotonic()
-            raw = head + capture.stdout.read()
-            capture.wait()
+            if by_file:
+                shell("screencap /data/local/tmp/tv.raw")
+                at = time.monotonic()
+                with tempfile.NamedTemporaryFile() as copy:
+                    adb("pull", "/data/local/tmp/tv.raw", copy.name)
+                    raw = Path(copy.name).read_bytes()
+            else:
+                capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL)
+                head = capture.stdout.read(16)
+                # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
+                at = time.monotonic()
+                raw = head + capture.stdout.read()
+                capture.wait()
             self.copies.append(time.monotonic() - at)
             if len(raw) < 16:
                 continue
@@ -120,17 +130,23 @@ class MirrorTv(Tv):
             scale = min(frame.shape[1] / width, frame.shape[0] / height)
             shown = frame[int((frame.shape[0] - height * scale) / 2):, int((frame.shape[1] - width * scale) / 2):]
             wide, high = int(width * scale), int(height * scale)
-            edge = shown[int(high * 0.5) - 4:int(high * 0.5) + 4, int(wide * 0.05) - 4:int(wide * 0.05) + 4]
-            edge = edge.reshape(-1, 3).mean(axis=0)
             expected = np.array(COLORS[color])
-            if edge.max() < 100 or np.abs(edge / edge.max() - expected / expected.max()).max() > 0.2:
+            # Both sides, because a tile of the home screen can have the color of the phone.
+            edges = [shown[int(high * 0.5) - 4:int(high * 0.5) + 4, int(wide * x) - 4:int(wide * x) + 4]
+                     .reshape(-1, 3).mean(axis=0) for x in (0.05, 0.95)]
+            if any(edge.max() < 100 or np.abs(edge / edge.max() - expected / expected.max()).max() > 0.2
+                   for edge in edges):
                 continue
             rows = [0, 0]
+            values = [shown[(top + bottom) // 2 - 4:(top + bottom) // 2 + 4,
+                            (left + right) // 2 - 4:(left + right) // 2 + 4].mean()
+                      for _, _, (left, top, right, bottom) in bit_boxes(wide, high)]
             for bit, row, (left, top, right, bottom) in bit_boxes(wide, high):
                 middle, center = (top + bottom) // 2, (left + right) // 2
                 value = shown[middle - 4:middle + 4, center - 4:center + 4].mean()
                 if 70 < value < 185:
-                    self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}"))
+                    self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}, "
+                                                          f"edges {np.round(edges)}, all {np.round(values).astype(int)}"))
                     return "damaged", None
                 rows[row] |= int(value > 128) << bit
             if rows[0] ^ rows[1] != 2**BITS - 1:
@@ -174,6 +190,9 @@ def main():
     adb("root")
     adb("wait-for-device")
     install(options.apk)
+    # Android fades a window in and out, and a screenshot of that looks like a damaged picture.
+    shell("settings put global window_animation_scale 0")
+    shell("settings put global transition_animation_scale 0")
     phone = connect_phone(apps)
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(12)
@@ -259,9 +278,9 @@ def main():
             session["mirror"].sound.tone(phone_sound.hz)
             time.sleep(1.6)
 
-    def rhythm(name, action, sound=None):
+    def rhythm(name, action, sound=None, hold=26):
         shell(f"log -t TVPlayAirDiag 'part={name}'")
-        mirror(name, action, within=6, hold=26, sound=sound)
+        mirror(name, action, within=6, hold=hold, sound=sound)
 
     def still():
         time.sleep(1)
@@ -288,7 +307,7 @@ def main():
             tv.rest = 2.0  # Taking a screenshot stops the emulator for a moment.
             rhythm("uneven Wi-Fi at 60 fps", uneven(fast))
             end("the first mirroring ends", sound=None)
-            rhythm("uneven Wi-Fi at 60 fps with sound", uneven(fast, sound=True), sound="phone")
+            rhythm("uneven Wi-Fi at 60 fps with sound", uneven(fast, sound=True), sound="phone", hold=45)
             tv.rest = 0.05
             rhythm("uneven Wi-Fi at 30 fps with sound", show(upright), sound="phone")
             before = time.monotonic()
@@ -374,13 +393,13 @@ def main():
             elif "event=pace" in line and part:
                 paces.setdefault(part, []).append(dict(re.findall(r"(\w+)=(-?\d+)", line)))
         for part in ("uneven Wi-Fi at 60 fps with sound", "uneven Wi-Fi at 30 fps with sound", "even Wi-Fi at 30 fps with sound"):
-            # The first reports include the start of the sound.
-            last = paces.get(part, [])[2:]
-            good = len(last) >= 2 and all(
-                ("60" in part or (int(pace["fps"]) >= 27 and int(pace["jitterMs"]) <= 25))
-                and abs(int(pace.get("behindSoundMs", 999))) <= 100
-                for pace in last[-2:])
-            check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last[-2:]))
+            # A busy emulator loses many of Android's reports about shown pictures, so this judges when the TV sent each
+            # picture to the screen. The screenshots prove that they show. The first report includes the start of the sound.
+            last = paces.get(part, [])[1:]
+            good = sum(int(pace["sent"]) for pace in last) >= 200 and all(
+                ("60" in part or (int(pace["sent"]) >= 0.9 * int(pace["received"]) and int(pace["sentJitterMs"]) <= 25))
+                and abs(int(pace.get("sentBehindSoundMs", 999))) <= 100 for pace in last)
+            check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last))
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")

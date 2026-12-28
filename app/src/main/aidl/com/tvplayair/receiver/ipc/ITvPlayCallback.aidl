@@ -1,7 +1,7 @@
 package com.tvplayair.receiver.ipc;
 
 import android.os.ParcelFileDescriptor;
-import android.os.SharedMemory;
+import android.os.Bundle;
 
 oneway interface ITvPlayCallback {
     void onSharedMemoryReady(in ParcelFileDescriptor videoFd, long videoSize,
@@ -19,7 +19,7 @@ oneway interface ITvPlayCallback {
     void onAudioStreamStarted(int generationId);
     void onNowPlaying(int generationId, boolean available, String title, String artist, String album,
                       long positionMs, long durationMs, long progressAtMs, boolean progressRunning,
-                      in @nullable SharedMemory artwork);
+                      in @nullable Bundle artwork);
     void onAudioControlsAvailable(boolean available);
     void onAudioStreamStopped(int generationId);
     void onReceiverAvailability(int state);

@@ -26,7 +26,7 @@ Only implement the six v1.0 milestones: (1) deterministic Android baseline/CI, (
 ## Deterministic build baseline
 
 Pin and keep aligned in Gradle and CI:
-- `minSdk = 29`, `compileSdk = 37.2`, `targetSdk = 35`
+- `minSdk = 24`, `compileSdk = 37.2`, `targetSdk = 35`
 - NDK `30.0.16248370`
 - CMake `4.4.5`
 - Oboe `1.11.2`

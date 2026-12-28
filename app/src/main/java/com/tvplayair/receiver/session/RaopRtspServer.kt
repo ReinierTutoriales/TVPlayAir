@@ -38,7 +38,9 @@ internal class RaopRtspServer(
     private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> },
     private val onAudioDescribed: () -> Unit = {},
-    private val onAudioSession: (ofMirroring: Boolean) -> Unit = {}
+    private val onAudioSession: (ofMirroring: Boolean) -> Unit = {},
+    private val onAudioStopped: () -> Unit = {},
+    private val onAudioFlush: () -> Unit = {}
 ) {
     companion object {
         private const val ARTWORK_SIDE = 1_080
@@ -90,7 +92,21 @@ internal class RaopRtspServer(
     ) { runnable ->
         Thread(runnable, "TVPlayAir-RtspClient").apply { isDaemon = true }
     }
-    private val audioReceiver = RaopAudioRtpReceiver(onPcm = onPcm)
+    private val audioReceiver = RaopAudioRtpReceiver(
+        onPcm = onPcm,
+        onSoundStopped = { source, quietMs -> updateNowPlaying { onSoundStopped(source, quietMs) } },
+        onSoundReturned = { source, lostMs -> updateNowPlaying { onSoundReturned(source, lostMs) } }
+    )
+
+    /** The audio thread must not wait for [nowPlaying], whose owner can be waiting for that thread to end. */
+    private fun updateNowPlaying(update: RaopNowPlayingSession.() -> Unit) {
+        try {
+            artworkExecutor.execute { nowPlaying.update() }
+        } catch (_: RejectedExecutionException) {
+            Log.i(TAG, "Playback state ignored while the receiver stops")
+        }
+    }
+
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private val controlSockets = java.util.concurrent.ConcurrentHashMap<AirPlayConnectionCrypto, Socket>()
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->
@@ -131,6 +147,7 @@ internal class RaopRtspServer(
         synchronized(nowPlaying) {
             nowPlaying.clear()
             audioReceiver.stop()
+            onAudioStopped()
         }
         timingAndEventServers.stop()
         runCatching { serverSocket?.close() }
@@ -502,7 +519,7 @@ internal class RaopRtspServer(
                 nowPlaying.onFlush(source)
                 nowPlaying.withOwner(source) {
                     val nextGen = generationId.incrementAndGet()
-                    audioReceiver.onFlush(source, nextGen, flushSeq)
+                    audioReceiver.onFlush(source, nextGen, flushSeq, onAudioFlush)
                     listener.onAudioStreamStarted(nextGen)
                 }
                 Log.i(TAG, "-> FLUSH 200 OK (cseq=$cseq gen=${generationId.get()})")
@@ -538,6 +555,7 @@ internal class RaopRtspServer(
     private fun stopAudioStream() {
         val stoppedGen = generationId.get()
         audioReceiver.stop()
+        onAudioStopped()
         listener.onAudioStreamStopped(stoppedGen)
     }
 

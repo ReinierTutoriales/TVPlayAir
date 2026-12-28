@@ -2,6 +2,22 @@ package com.tvplayair.receiver.video
 
 import kotlin.math.abs
 
+private const val LATE_NS = 30_000_000L
+private const val LATE_WITHOUT_CLOCK_NS = 250_000_000L
+// A TV that never catches up still has to show something.
+private const val LATE_STEP_NS = 66_000_000L
+
+/**
+ * Whether to leave out a picture because its moment passed and a newer one exists. Showing each of them on a slow TV
+ * would keep the picture behind the sound for good.
+ */
+internal fun skipsLatePicture(
+    nowNs: Long, showAtNs: Long?, arrivalNs: Long, lastPictureNs: Long, followed: Boolean
+): Boolean {
+    val late = if (showAtNs != null) nowNs - showAtNs > LATE_NS else nowNs - arrivalNs > LATE_WITHOUT_CLOCK_NS
+    return followed && late && nowNs - lastPictureNs < LATE_STEP_NS
+}
+
 /**
  * Decides when each mirrored picture appears.
  *
@@ -16,6 +32,7 @@ internal class MirrorFrameClock(private val audioClockOffsetNs: () -> Long) {
     private val decoding = RecentExtreme(::minOf)
     private var soundNs = Long.MIN_VALUE
     private var soundReadNs = 0L
+    private var lastValidSoundNs = 0L
     private var offsetNs: Long? = null
     private var lastPtsNs = 0L
     private var interrupted = false
@@ -51,6 +68,7 @@ internal class MirrorFrameClock(private val audioClockOffsetNs: () -> Long) {
         val smoothNs = bestNs + (lateNs + leadNs).coerceIn(MIN_DELAY_NS, MAX_DELAY_NS)
         // A picture that arrives after its sound cannot wait for it.
         val sound = soundNs.takeIf { it != Long.MIN_VALUE && it >= bestNs && it <= bestNs + MAX_SOUND_NS }
+        if (sound != null) lastValidSoundNs = arrivalNs
         // Nobody notices a picture slightly behind its sound, but everybody notices a jump.
         val wantedNs = if (sound == null) smoothNs else maxOf(sound, minOf(smoothNs, sound + MAX_BEHIND_SOUND_NS))
 
@@ -62,7 +80,11 @@ internal class MirrorFrameClock(private val audioClockOffsetNs: () -> Long) {
             // Nothing moves on the first picture, so it has nothing to wait for.
             return if (current == null) null else ptsNs + wantedNs
         }
-        val stepNs = sinceLastNs / 10
+        // A single failed audio timestamp read is common during a callback. After sustained
+        // loss, drain excess delay gradually so presentation timestamps keep increasing.
+        val catchUp = sound == null && arrivalNs - lastValidSoundNs >= SOUND_GRACE_NS &&
+            current - bestNs > MAX_DELAY_NS
+        val stepNs = if (catchUp) sinceLastNs / 3 else sinceLastNs / 10
         val missingNs = wantedNs - current
         val nextNs = if (abs(missingNs) < TOLERANCE_NS) current else current + missingNs.coerceIn(-stepNs, stepNs)
         offsetNs = nextNs
@@ -92,6 +114,7 @@ internal class MirrorFrameClock(private val audioClockOffsetNs: () -> Long) {
         private const val MAX_PTS_US = Long.MAX_VALUE / 2_000L
         private const val PERIOD_NS = 5_000L * MS
         private const val SOUND_INTERVAL_NS = 100L * MS
+        private const val SOUND_GRACE_NS = 3 * SOUND_INTERVAL_NS
         private const val DECODER_MARGIN_NS = 40L * MS
         private const val MAX_DECODING_NS = 120L * MS
         private const val MIN_DELAY_NS = 60L * MS

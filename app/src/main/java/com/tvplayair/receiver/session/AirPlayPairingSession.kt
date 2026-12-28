@@ -147,13 +147,13 @@ class AirPlayPairingSession(
 
         fun deriveMirrorStreamKey(aesKey16: ByteArray, streamConnectionId: Long): ByteArray {
             require(aesKey16.size == 16) { "Expected 16-byte FairPlay AES key" }
-            val prefix = "AirPlayStreamKey${java.lang.Long.toUnsignedString(streamConnectionId)}"
+            val prefix = "AirPlayStreamKey${streamConnectionId.toULong()}"
             return sha512Trunc16(prefix, aesKey16)
         }
 
         fun deriveMirrorStreamIv(aesKey16: ByteArray, streamConnectionId: Long): ByteArray {
             require(aesKey16.size == 16) { "Expected 16-byte FairPlay AES key" }
-            val prefix = "AirPlayStreamIV${java.lang.Long.toUnsignedString(streamConnectionId)}"
+            val prefix = "AirPlayStreamIV${streamConnectionId.toULong()}"
             return sha512Trunc16(prefix, aesKey16)
         }
     }

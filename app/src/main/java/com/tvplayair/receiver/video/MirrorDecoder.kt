@@ -22,6 +22,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+// Switching from a placeholder to a display leaks video memory on this Fire TV Stick.
+internal fun canKeepMirrorDecoder(model: String): Boolean = model != "AFTKM"
+
 data class MirrorVideoConfig(
     val mimeType: String = MediaFormat.MIMETYPE_VIDEO_AVC,
     val width: Int = 1920,
@@ -50,9 +53,6 @@ class MirrorDecoder(
         private const val RESTART_INTERVAL_MS = 5_000L
         private const val MIN_INPUT_BYTES = 1024 * 1024
         private const val SURFACE_CHANGE_MS = 300L
-        private const val OUTDATED_NS = 250_000_000L
-        // A decoder that never catches up still has to show something.
-        private const val OUTDATED_STEP_NS = 66_000_000L
 
         // A recreated Activity shares the same decoder slot and ring consumer.
         private val decoderExecutor = Executors.newSingleThreadExecutor { task ->
@@ -71,6 +71,8 @@ class MirrorDecoder(
         val stats = MirrorStats(audioClockOffsetNs)
         var hidden = false // Main-thread confined.
         @Volatile var firstFrame = true
+        // Android 8 and 9 can stop reporting the shown pictures after the decoder changed its surface.
+        @Volatile var reportsLost = false
 
         // Decoder-thread confined. Without a screen, the newest picture waits in [heldOutput].
         var placeholder: Pair<SurfaceTexture, Surface>? = null
@@ -128,10 +130,7 @@ class MirrorDecoder(
                     frameGate.resetGate()
                     // The previous decoder may have taken the key frame of this stream.
                     NativeSharedMemory.nativeRequestVideoRestart(run.epoch)
-                    val watchdog = MirrorOutputWatchdog(
-                        allowLegacyOutputProgress = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                        elapsedMs = SystemClock::elapsedRealtime
-                    )
+                    val watchdog = MirrorOutputWatchdog(SystemClock::elapsedRealtime)
                     codec = frameGate.getCachedCodecConfig()?.let { createAndConfigureCodec(run, it, watchdog) }
                     decodeLoop(run, watchdog)
                 }
@@ -163,7 +162,7 @@ class MirrorDecoder(
      */
     override fun continueWithoutSurface(): Boolean {
         val run = activeRun ?: return false
-        if (codec != null && run.running.get()) {
+        if (Build.VERSION.SDK_INT >= 26 && canKeepMirrorDecoder(Build.MODEL) && codec != null && run.running.get()) {
             val change = SurfaceChange(null)
             run.hidden = true
             run.surfaceChange.set(change)
@@ -223,7 +222,7 @@ class MirrorDecoder(
         // A codec may advertise dimensions but still fail configure/start for this Surface.
         // Some TVs also declare less than they decode, so the others are the last resort.
         for (candidate in candidates.sortedWith(
-            compareBy({ it.name == lastFailedCodec }, { it.name !in declared }, { !it.isHardwareAccelerated })
+            compareBy({ it.name == lastFailedCodec }, { it.name !in declared }, { !it.hardwareVideoDecoder })
         )) {
             if (!surface.isValid || !run.running.get()) return null
             val codecName = candidate.name
@@ -251,24 +250,22 @@ class MirrorDecoder(
                 return runCatching {
                     instance.configure(attemptFormat, surface, null, 0)
                     run.firstFrame = true
+                    run.reportsLost = false
                     instance.setOnFrameRenderedListener({ activeCodec, ptsUs, shownNs ->
-                        if (isVisibleRun(run) && codec === activeCodec) {
-                            watchdog.onFrameRendered()
+                        if (isVisibleRun(run) && !run.hidden && codec === activeCodec &&
+                            watchdog.onFrameRendered(shownNs)
+                        ) {
+                            run.reportsLost = false
                             run.stats.onShown(ptsUs, shownNs)?.let { report ->
                                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                     "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
                                         "shown=${report.shown} fps=${report.fps} mbps=${"%.1f".format(Locale.ROOT, report.megabits)} " +
                                         "jitterMs=${report.jitterMs} pauseMs=${report.pauseMs} behindSoundMs=${report.behindSoundMs} " +
+                                        "sent=${report.sent} sentJitterMs=${report.sentJitterMs} sentBehindSoundMs=${report.sentBehindSoundMs} " +
                                         "decodingMs=${run.decodingNs / 1_000_000L}")
                                 onReport(report.summary(cfg, codecName))
                             }
-                            if (run.firstFrame) {
-                                run.firstFrame = false
-                                Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                                    "route=mirror_decoder generation=$generation event=first_frame codec=$codecName " +
-                                        "elapsedMs=${SystemClock.elapsedRealtime() - startedMs}")
-                                onFirstFrameRendered()
-                            }
+                            onFirstPicture(run, codecName, startedMs)
                         }
                     }, renderListenerHandler)
                     instance.start()
@@ -315,9 +312,11 @@ class MirrorDecoder(
         val bufferInfo = MediaCodec.BufferInfo()
         val frameClock = MirrorFrameClock(audioClockOffsetNs)
         val inDecoder = PicturesInDecoder()
+        val replay = MirrorReplay()
         val generation = run.stream.generation
         var activeCodec = codec
         var lastFailedCodec: String? = null
+        var lastStalledCodec: String? = null
         var lastRestartMs = SystemClock.elapsedRealtime()
         outputWatchdog.awaitFirstFrame()
 
@@ -334,9 +333,10 @@ class MirrorDecoder(
                 "route=mirror_decoder generation=$generation event=await_keyframe reason=$operation")
             // Some decoders start and then reject the first picture. Choosing the same one again would never show it.
             val failedAtStart = run.firstFrame && !reclaimed && operation != "surface"
-            if (operation == "render_stall" || failedAtStart) {
-                lastFailedCodec = runCatching { codecToRelease.name }.getOrNull()
-            }
+            val name = runCatching { codecToRelease.name }.getOrNull()
+            // One stop can come from a busy TV. Another decoder is often slower, so it takes over after a second one.
+            if (failedAtStart || (operation == "render_stall" && name == lastStalledCodec)) lastFailedCodec = name
+            if (operation == "render_stall") lastStalledCodec = name
             releaseCodec(codecToRelease, reclaimed)
             activeCodec = null
             run.heldOutput = -1
@@ -355,21 +355,32 @@ class MirrorDecoder(
         }
 
         fun changeSurface(change: SurfaceChange) {
+            if (Build.VERSION.SDK_INT < 26) return
             val surface = change.surface ?: (run.placeholder ?: SurfaceTexture(false).let { it to Surface(it) }
                 .also { run.placeholder = it }).second
             run.surface = surface
             run.withoutScreen = change.surface == null
-            val current = activeCodec ?: return
+            if (run.withoutScreen) {
+                outputWatchdog.hideScreen()
+                run.stats.reset()
+            }
+            val current = activeCodec
+            if (current == null) {
+                if (!run.withoutScreen) outputWatchdog.awaitFirstFrame(System.nanoTime())
+                return
+            }
             try {
                 current.setOutputSurface(surface)
                 if (run.withoutScreen) return
                 run.firstFrame = true
-                outputWatchdog.awaitFirstFrame()
+                outputWatchdog.awaitFirstFrame(System.nanoTime())
                 val held = run.heldOutput
                 run.heldOutput = -1
+                run.reportsLost = Build.VERSION.SDK_INT < 29
                 if (held >= 0) {
                     current.releaseOutputBuffer(held, true)
                     outputWatchdog.onOutputReleased()
+                    confirmWithoutReport(run, current, outputWatchdog)
                 } else requestRestart()
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=screen_returned held=${held >= 0}")
@@ -388,7 +399,7 @@ class MirrorDecoder(
                     change.done.countDown()
                 }
             }
-            if (outputWatchdog.recoveryExpired()) {
+            if (!run.withoutScreen && outputWatchdog.recoveryExpired()) {
                 Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=recovery_timeout")
                 activeCodec?.let { releaseCodec(it) }
@@ -408,7 +419,9 @@ class MirrorDecoder(
             activeCodec?.let { current ->
                 try {
                     drainOutputBuffers(run, current, bufferInfo, frameClock, outputWatchdog, inDecoder)
-                    if (run.running.get() && outputWatchdog.renderStalled()) recover(current, "render_stall")
+                    if (run.running.get() && !run.withoutScreen && outputWatchdog.renderStalled()) {
+                        recover(current, "render_stall")
+                    }
                 } catch (error: IllegalStateException) {
                     recover(current, "output", error)
                 }
@@ -440,7 +453,6 @@ class MirrorDecoder(
                 continue
             }
 
-            run.stats.onReceived(payloadSize)
             if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) != 0) {
                 val configBytes = ByteArray(payloadSize)
                 packetBuffer.position(MirrorFrameGate.PACKET_HEADER_BYTES)
@@ -467,6 +479,10 @@ class MirrorDecoder(
                 }
             }
 
+            val decodeOnly = replay.decodeOnly(arrivalNs, flags)
+            val picture = flags and MirrorFrameGate.FLAG_CODEC_CONFIG == 0
+            if (picture && !decodeOnly && !run.withoutScreen) run.stats.onReceived(payloadSize)
+
             if (!frameGate.shouldSubmitFrame(flags)) {
                 continue
             }
@@ -491,7 +507,7 @@ class MirrorDecoder(
             }
             val currentCodec = activeCodec ?: continue
 
-            val showAtNs = frameClock.showAtNs(ptsUs, arrivalNs)
+            val showAtNs = if (decodeOnly) null else frameClock.showAtNs(ptsUs, arrivalNs)
             var inputIndex = -1
             val inputBuffer = try {
                 if (showAtNs != null && showAtNs - System.nanoTime() <= MirrorFrameClock.MAX_WAIT_NS) {
@@ -531,17 +547,20 @@ class MirrorDecoder(
             inputBuffer.put(packetBuffer)
             packetBuffer.limit(packetBuffer.capacity())
 
-            if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) == 0) inDecoder.add(
+            // Android 14 can rebuild decoder references without allocating output for the old pictures.
+            var codecFlags = 0
+            if (decodeOnly && Build.VERSION.SDK_INT >= 34) {
+                codecFlags = MediaCodec.BUFFER_FLAG_DECODE_ONLY
+            } else if (picture) inDecoder.add(
                 ptsUs, PicturesInDecoder.Picture(
                     queuedNs = System.nanoTime(),
                     showAtNs = showAtNs,
-                    // The decoder needs an old picture, but the person does not. The newest one is always shown.
-                    outdated = (flags and MirrorFrameGate.FLAG_FOLLOWED) != 0 &&
-                        System.nanoTime() - (showAtNs ?: arrivalNs) > OUTDATED_NS
+                    arrivalNs = arrivalNs,
+                    decodeOnly = decodeOnly,
+                    followed = (flags and MirrorFrameGate.FLAG_FOLLOWED) != 0
                 )
             )
-            var codecFlags = 0
-            if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) != 0) {
+            if (!picture) {
                 codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
             }
             if ((flags and MirrorFrameGate.FLAG_KEY_FRAME) != 0) {
@@ -551,10 +570,30 @@ class MirrorDecoder(
             try {
                 currentCodec.queueInputBuffer(inputIndex, 0, payloadSize, ptsUs, codecFlags)
                 frameGate.onFrameSubmitted(flags)
-                if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) == 0) outputWatchdog.onFrameQueued()
+                if (decodeOnly) outputWatchdog.onReplayed() else if (picture) outputWatchdog.onFrameQueued()
             } catch (error: IllegalStateException) {
                 recover(currentCodec, "queue_input", error)
             }
+        }
+    }
+
+    private fun onFirstPicture(run: DecodeRun, codecName: String, startedMs: Long) {
+        if (!run.firstFrame) return
+        run.firstFrame = false
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+            "route=mirror_decoder generation=${run.stream.generation} event=first_frame codec=$codecName " +
+                "elapsedMs=${SystemClock.elapsedRealtime() - startedMs}")
+        onFirstFrameRendered()
+    }
+
+    /** Without reports from Android, a picture sent to the screen is the best proof that it appeared. */
+    private fun confirmWithoutReport(run: DecodeRun, activeCodec: MediaCodec, watchdog: MirrorOutputWatchdog) {
+        if (!run.reportsLost) return
+        val sentNs = System.nanoTime()
+        renderListenerHandler.post {
+            if (run.reportsLost && isVisibleRun(run) && !run.hidden && codec === activeCodec &&
+                watchdog.onFrameRendered(sentNs)
+            ) onFirstPicture(run, "unreported", SystemClock.elapsedRealtime())
         }
     }
 
@@ -571,11 +610,12 @@ class MirrorDecoder(
         val source = run.stream.video
         // When several pictures are ready, showing each one would only add delay.
         var newest = -1
+        var newestPtsUs = 0L
         fun finish(index: Int, show: Boolean) {
             if (index < 0) return
             activeCodec.releaseOutputBuffer(index, show)
-            // A picture that is left out on purpose also proves that the decoder works.
-            if (show) outputWatchdog.onOutputReleased() else outputWatchdog.onFrameRendered()
+            outputWatchdog.onOutputReleased(show)
+            if (show) confirmWithoutReport(run, activeCodec, outputWatchdog)
         }
         while (run.running.get()) {
             val outIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 0L)
@@ -586,6 +626,10 @@ class MirrorDecoder(
                     continue
                 }
                 val picture = inDecoder.remove(bufferInfo.presentationTimeUs)
+                if (picture?.decodeOnly == true) {
+                    finish(outIndex, show = false)
+                    continue
+                }
                 val nowNs = System.nanoTime()
                 if (picture != null) {
                     frameClock.onDecoded(nowNs - picture.queuedNs, nowNs)
@@ -594,19 +638,28 @@ class MirrorDecoder(
                 val renderTime = picture?.showAtNs?.takeIf { it > nowNs && it - nowNs <= MirrorFrameClock.MAX_WAIT_NS }
                 finish(newest, show = false)
                 newest = -1
-                if (picture?.outdated == true && nowNs - run.lastPictureNs < OUTDATED_STEP_NS) {
+                // The decoder needs a late picture, but the person does not. The newest one is always shown.
+                if (picture != null && skipsLatePicture(
+                        nowNs, picture.showAtNs, picture.arrivalNs, run.lastPictureNs,
+                        followed = picture.followed || inDecoder.newestPtsUs > bufferInfo.presentationTimeUs
+                    )
+                ) {
                     finish(outIndex, show = false)
                 } else if (renderTime == null || run.withoutScreen) {
                     run.lastPictureNs = nowNs
                     newest = outIndex
+                    newestPtsUs = bufferInfo.presentationTimeUs
                 } else {
+                    run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
+                    run.stats.onSent(bufferInfo.presentationTimeUs, renderTime)
                     outputWatchdog.onOutputReleased()
+                    confirmWithoutReport(run, activeCodec, outputWatchdog)
                 }
             } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val outFmt = activeCodec.outputFormat
-                val codedWidth = outFmt.getInteger(MediaFormat.KEY_WIDTH, 0)
-                val codedHeight = outFmt.getInteger(MediaFormat.KEY_HEIGHT, 0)
+                val codedWidth = outFmt.integerOr(MediaFormat.KEY_WIDTH, 0)
+                val codedHeight = outFmt.integerOr(MediaFormat.KEY_HEIGHT, 0)
                 val cropWidth = cropSize(outFmt, "crop-left", "crop-right", codedWidth)
                 val cropHeight = cropSize(outFmt, "crop-top", "crop-bottom", codedHeight)
                 val size = mirrorPresentationSize(
@@ -628,23 +681,30 @@ class MirrorDecoder(
                 break
             }
         }
-        if (!run.withoutScreen) finish(newest, show = true)
-        else if (newest >= 0) {
+        if (!run.withoutScreen) {
+            if (newest >= 0) run.stats.onSent(newestPtsUs, System.nanoTime())
+            finish(newest, show = true)
+        } else if (newest >= 0) {
             finish(run.heldOutput, show = false)
             run.heldOutput = newest
         }
     }
 
     private fun cropSize(format: MediaFormat, startKey: String, endKey: String, codedSize: Int): Int {
-        val start = format.getInteger(startKey, -1)
-        val end = format.getInteger(endKey, -1)
+        val start = format.integerOr(startKey, -1)
+        val end = format.integerOr(endKey, -1)
         return if (start >= 0 && end in start until codedSize) end - start + 1 else 0
     }
 }
 
 /** What the decoder does not return with its finished pictures. */
 private class PicturesInDecoder {
-    class Picture(val queuedNs: Long, val showAtNs: Long?, val outdated: Boolean)
+    class Picture(
+        val queuedNs: Long, val showAtNs: Long?, val arrivalNs: Long, val decodeOnly: Boolean, val followed: Boolean
+    )
+
+    var newestPtsUs = Long.MIN_VALUE
+        private set
 
     // A decoder that drops pictures must not fill the memory.
     private val pictures = object : LinkedHashMap<Long, Picture>() {
@@ -653,18 +713,19 @@ private class PicturesInDecoder {
 
     fun add(ptsUs: Long, picture: Picture) {
         pictures[ptsUs] = picture
+        newestPtsUs = ptsUs
     }
 
     fun remove(ptsUs: Long): Picture? = pictures.remove(ptsUs)
 
-    fun clear() = pictures.clear()
+    fun clear() {
+        pictures.clear()
+        newestPtsUs = Long.MIN_VALUE
+    }
 }
 
 /** Shared by the decoder worker and the active codec's render callback. */
-internal class MirrorOutputWatchdog(
-    private val allowLegacyOutputProgress: Boolean = false,
-    private val elapsedMs: () -> Long
-) {
+internal class MirrorOutputWatchdog(private val elapsedMs: () -> Long) {
     private companion object {
         // A decoder may keep a few pictures while the screen of the phone does not change.
         const val PENDING_FRAME_THRESHOLD = 16
@@ -673,6 +734,7 @@ internal class MirrorOutputWatchdog(
         const val RECOVERY_TIMEOUT_MS = 5_000L
     }
 
+    private var visibleSinceNs: Long? = Long.MIN_VALUE
     private var queuedFrames = 0
     private var waitingSinceMs = 0L
     private var firstFrameDeadlineMs: Long? = null
@@ -705,8 +767,19 @@ internal class MirrorOutputWatchdog(
     }
 
     @Synchronized
-    fun awaitFirstFrame() {
-        firstFrameDeadlineMs = elapsedMs() + RECOVERY_TIMEOUT_MS
+    fun hideScreen() {
+        visibleSinceNs = null
+    }
+
+    @Synchronized
+    fun awaitFirstFrame(sinceNs: Long = Long.MIN_VALUE) {
+        visibleSinceNs = sinceNs
+        recoveryStartedMs = null
+        // Frames queued for a placeholder surface cannot confirm the visible surface.
+        queuedFrames = 0
+        hasRendered = false
+        lastOutputMs = null
+        firstFrameDeadlineMs = if (retryAtMs == null) elapsedMs() + RECOVERY_TIMEOUT_MS else null
     }
 
     @Synchronized
@@ -716,17 +789,21 @@ internal class MirrorOutputWatchdog(
     }
 
     @Synchronized
-    fun onOutputReleased() {
-        lastOutputMs = elapsedMs()
+    fun onOutputReleased(show: Boolean = true) {
+        // Discarding a stale buffer cannot confirm that a picture reached the screen.
+        if (show) lastOutputMs = elapsedMs()
     }
 
     @Synchronized
-    fun onFrameRendered() {
+    fun onFrameRendered(shownNs: Long = Long.MAX_VALUE): Boolean {
+        // MediaCodec may deliver reports for the previous surface in a later batch.
+        if (shownNs < (visibleSinceNs ?: return false)) return false
         // Android may batch or omit individual callbacks. One callback proves progress.
         queuedFrames = 0
         hasRendered = true
         firstFrameDeadlineMs = null
         recoveryStartedMs = null
+        return true
     }
 
     @Synchronized
@@ -735,6 +812,12 @@ internal class MirrorOutputWatchdog(
         firstFrameDeadlineMs = null
         lastOutputMs = null
         queuedFrames = 0
+    }
+
+    /** A long mirroring takes seconds to decode again from its last key frame. That is progress, not a failure. */
+    @Synchronized
+    fun onReplayed() {
+        if (recoveryStartedMs != null) recoveryStartedMs = elapsedMs()
     }
 
     @Synchronized
@@ -747,11 +830,11 @@ internal class MirrorOutputWatchdog(
     @Synchronized
     fun renderStalled(): Boolean {
         val threshold = if (hasRendered) PENDING_FRAME_THRESHOLD else STARTUP_FRAME_THRESHOLD
-        val started = if (allowLegacyOutputProgress && hasRendered) {
-            maxOf(waitingSinceMs, lastOutputMs ?: waitingSinceMs)
-        } else waitingSinceMs
-        return recoveryStartedMs == null && queuedFrames >= threshold &&
-            elapsedMs() - started >= STALL_TIMEOUT_MS
+        if (recoveryStartedMs != null || queuedFrames < threshold) return false
+        // A busy TV can lose the reports of Android for many seconds while the pictures appear. Starting again a
+        // decoder that still delivers them would stop the image.
+        val started = if (hasRendered) maxOf(waitingSinceMs, lastOutputMs ?: waitingSinceMs) else waitingSinceMs
+        return elapsedMs() - started >= STALL_TIMEOUT_MS
     }
 }
 

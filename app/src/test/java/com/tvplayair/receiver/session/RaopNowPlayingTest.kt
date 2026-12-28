@@ -263,4 +263,68 @@ class RaopNowPlayingTest {
             assertNull(shown?.artwork)
         }
     }
+
+    private class PlayingSong {
+        var now = 10_000L
+        var shown: RaopNowPlaying? = null
+        val phone = Any()
+        val session = RaopNowPlayingSession(nowMs = { now }) { shown = it }
+        val progress get() = checkNotNull(shown?.progress)
+
+        init {
+            session.activate(phone)
+            session.track(phone, 0L, RaopTrack("Song", "Artist", null))
+            report(positionSec = 60)
+        }
+
+        fun report(positionSec: Long) =
+            session.progress(phone, RaopProgressRange(0L, positionSec * 44_100L, 200L * 44_100L))
+    }
+
+    @Test
+    fun aPauseThatOnlyStopsTheSoundStopsTheClockAtTheLastSound() = with(PlayingSong()) {
+        now += 6_500
+        session.onSoundStopped(phone, quietMs = 1_500)
+
+        assertFalse(progress.running)
+        assertEquals(65_000L, progress.positionAt(now + 30_000))
+        now += 30_000
+        session.onSoundReturned(phone, lostMs = 0)
+        assertEquals(66_000L, progress.positionAt(now + 1_000))
+    }
+
+    @Test
+    fun theSongMovesOnByWhatTheNetworkLost() = with(PlayingSong()) {
+        now += 5_000
+        session.onSoundStopped(phone, quietMs = 1_500)
+        now += 500
+        session.onSoundReturned(phone, lostMs = 2_000)
+
+        assertEquals(65_500L, progress.positionAt(now))
+    }
+
+    @Test
+    fun aLateReportAfterThePauseDoesNotStartTheClock() = with(PlayingSong()) {
+        now += 5_000
+        session.onSoundStopped(phone, quietMs = 1_500)
+        report(positionSec = 70)
+
+        assertFalse(progress.running)
+        now += 9_000
+        session.onSoundReturned(phone, lostMs = 2_000)
+        assertEquals(70_000L, progress.positionAt(now))
+        assertEquals(71_000L, progress.positionAt(now + 1_000))
+    }
+
+    @Test
+    fun soundAfterAFlushWaitsForTheNewPosition() = with(PlayingSong()) {
+        now += 5_000
+        session.onSoundStopped(phone, quietMs = 1_500)
+        session.onFlush(phone)
+        session.onSoundReturned(phone, lostMs = 0)
+        assertFalse(progress.running)
+
+        report(positionSec = 90)
+        assertEquals(91_000L, progress.positionAt(now + 1_000))
+    }
 }
