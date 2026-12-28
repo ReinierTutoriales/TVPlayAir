@@ -105,9 +105,11 @@ class MirrorTv(Tv):
             if len(raw) < 16:
                 continue
             width, height = np.frombuffer(raw, "<u4", 2)
-            # Android 7 sometimes ends a screenshot early.
-            if len(raw) < 12 + int(width) * int(height) * 4:
+            # Android 7 can lose the last pixels of a screenshot. Its header has 12 bytes.
+            missing = 12 + int(width) * int(height) * 4 - len(raw)
+            if missing > 4096:
                 continue
+            raw += bytes(max(missing, 0))
             frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
             frame = frame.reshape(height, width, 4)
             name, number = self._mirror(frame[:, :, :3])
