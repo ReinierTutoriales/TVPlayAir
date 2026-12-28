@@ -14,14 +14,14 @@ android {
 
     defaultConfig {
         applicationId = "com.tvplayair.receiver"
-        minSdk = 29
+        minSdk = 24
         targetSdk = 35
         versionCode = providers.gradleProperty("tvplayairVersionCode").getOrElse("1").toInt()
         versionName = providers.gradleProperty("tvplayairVersionName").getOrElse("0.1.0")
 
         externalNativeBuild {
             cmake {
-                arguments += "-DANDROID_STL=c++_shared"
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_WEAK_API_DEFS=ON")
             }
         }
     }

@@ -15,9 +15,14 @@ tvplayair::SharedRingBuffer gProducerAudio;
 tvplayair::VideoConsumerRing gConsumerVideo;
 tvplayair::SharedRingBuffer gConsumerAudio;
 
-int createProducerBuffer(const char* name, size_t bytes, uint32_t capacity,
+int createProducerBuffer(int legacyFd, const char* name, size_t bytes, uint32_t capacity,
                          uint32_t payloadCapacity, tvplayair::SharedRingBuffer& ring) {
-    const int fd = ASharedMemory_create(name, bytes);
+    int fd;
+    if (__builtin_available(android 26, *)) {
+        fd = ASharedMemory_create(name, bytes);
+    } else {
+        fd = ::dup(legacyFd);
+    }
     if (fd < 0) return -1;
     const int mappingFd = ::dup(fd);
     if (mappingFd < 0 || !ring.mapFd(mappingFd, bytes, true, capacity, payloadCapacity)) {
@@ -30,11 +35,11 @@ int createProducerBuffer(const char* name, size_t bytes, uint32_t capacity,
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeCreateProducerBuffer(
-    JNIEnv*, jobject, jint kind) {
+    JNIEnv*, jobject, jint kind, jint legacyFd) {
     // NativeSharedMemory.kt holds the same sizes.
-    if (kind == 0) return createProducerBuffer("tvplayair-video", 32 * 1024 * 1024,
+    if (kind == 0) return createProducerBuffer(legacyFd, "tvplayair-video", 32 * 1024 * 1024,
                                                 8, tvplayair::kMaxVideoPacketBytes, gProducerVideo);
-    if (kind == 1) return createProducerBuffer("tvplayair-audio", 1280 * 1024,
+    if (kind == 1) return createProducerBuffer(legacyFd, "tvplayair-audio", 1280 * 1024,
                                                 256, 4 * 1024, gProducerAudio);
     return -1;
 }

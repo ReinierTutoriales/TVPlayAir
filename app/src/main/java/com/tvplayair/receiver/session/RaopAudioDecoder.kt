@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.util.Log
+import com.tvplayair.receiver.video.integerOr
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -560,9 +561,9 @@ class RaopAudioDecoder(
     }
 
     private fun updateAacOutputFormat(format: MediaFormat) {
-        val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE, inputSampleRate)
-        val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, PcmResampler.CHANNELS)
-        val encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+        val rate = format.integerOr(MediaFormat.KEY_SAMPLE_RATE, inputSampleRate)
+        val channels = format.integerOr(MediaFormat.KEY_CHANNEL_COUNT, PcmResampler.CHANNELS)
+        val encoding = format.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
         if (rate != aacOutputRate || channels != aacOutputChannels || encoding != aacOutputEncoding) {
             resampler.reset()
         }

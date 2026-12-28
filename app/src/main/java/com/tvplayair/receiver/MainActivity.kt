@@ -146,6 +146,10 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     override fun onCreate(savedInstanceState: Bundle?) {
         val createdAtMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT < 27) {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
@@ -843,7 +847,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     private fun refreshAccessStatus() {
         val manager = getSystemService(NotificationManager::class.java)
-        val receiverChannel = manager?.getNotificationChannel(SessionService.RECEIVER_CHANNEL_ID)
+        val channelEnabled = Build.VERSION.SDK_INT < 26 ||
+            manager?.getNotificationChannel(SessionService.RECEIVER_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
         overlayState = overlayState.copy(
             overlayAccessGranted = Settings.canDrawOverlays(this),
             lastReceiverExit = lastReceiverExit(this),
@@ -851,7 +856,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             backgroundAccessGranted = getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(packageName) == true,
             notificationsEnabled = manager?.areNotificationsEnabled() == true &&
-                receiverChannel?.importance != NotificationManager.IMPORTANCE_NONE
+                channelEnabled
         )
     }
 
@@ -869,7 +874,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
 
         val manager = getSystemService(NotificationManager::class.java)
-        if (manager?.areNotificationsEnabled() == true &&
+        if (Build.VERSION.SDK_INT >= 26 && manager?.areNotificationsEnabled() == true &&
             manager.getNotificationChannel(SessionService.RECEIVER_CHANNEL_ID) != null
         ) {
             val channelSettings = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
@@ -879,7 +884,10 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         }
 
         runCatching {
-            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            val settings = if (Build.VERSION.SDK_INT >= 26) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            } else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            startActivity(settings)
         }.recoverCatching {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }.onFailure {

@@ -535,7 +535,10 @@ class MdnsAdvertiser(
         // The low-latency mode only works while the app is on screen. The high-performance mode keeps
         // Wi-Fi awake with the app minimized. Android 14 can replace it with the low-latency mode.
         @Suppress("DEPRECATION")
-        for (mode in intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)) {
+        val modes = if (Build.VERSION.SDK_INT >= 29) {
+            intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        } else intArrayOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        for (mode in modes) {
             runCatching {
                 wifiLocks += wifi.createWifiLock(mode, "TVPlayAir:Session$mode").apply {
                     setReferenceCounted(false)

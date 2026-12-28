@@ -60,6 +60,7 @@ private const val TCP_KEEPCNT = 6
 internal fun enableSenderKeepAlive(socket: Socket) {
     runCatching {
         socket.keepAlive = true
+        if (android.os.Build.VERSION.SDK_INT < 26) return
         // The duplicate shares the underlying socket and its options.
         ParcelFileDescriptor.fromSocket(socket).use { descriptor ->
             val fd = descriptor.fileDescriptor

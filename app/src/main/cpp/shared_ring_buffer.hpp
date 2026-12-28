@@ -72,18 +72,20 @@ public:
             detach();
         }
 #ifdef __ANDROID__
-        const size_t fdSize = ASharedMemory_getSize(fd);
-        if (fdSize < bytes) {
-            ::close(fd);
-            return false;
-        }
-#else
-        struct stat st {};
-        if (::fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(bytes)) {
-            ::close(fd);
-            return false;
-        }
+        if (__builtin_available(android 26, *)) {
+            if (ASharedMemory_getSize(fd) < bytes) {
+                ::close(fd);
+                return false;
+            }
+        } else
 #endif
+        {
+            struct stat st {};
+            if (::fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(bytes)) {
+                ::close(fd);
+                return false;
+            }
+        }
         void* mapped = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         const int mapError = errno;
         ::close(fd);

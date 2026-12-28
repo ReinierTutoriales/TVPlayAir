@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
-import android.os.SharedMemory
+import android.os.Bundle
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -160,7 +160,7 @@ class SessionConnection(
         override fun onNowPlaying(
             generationId: Int, available: Boolean, title: String, artist: String, album: String,
             positionMs: Long, durationMs: Long, progressAtMs: Long, progressRunning: Boolean,
-            artwork: SharedMemory?
+            artwork: Bundle?
         ) {
             val cover = artwork?.let { memory ->
                 runCatching { memory.readArtwork() }

@@ -1,6 +1,5 @@
 package com.tvplayair.receiver.session
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,12 +11,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.tvplayair.receiver.MainActivity
 import com.tvplayair.receiver.R
 import com.tvplayair.receiver.audio.AudioContinuityService
@@ -46,7 +49,7 @@ class SessionService : Service() {
 
         fun startInBackground(context: Context) {
             val appContext = context.applicationContext
-            appContext.startForegroundService(Intent(appContext, SessionService::class.java))
+            ContextCompat.startForegroundService(appContext, Intent(appContext, SessionService::class.java))
         }
     }
 
@@ -551,12 +554,8 @@ class SessionService : Service() {
     }
 
     private fun sendNowPlaying(target: ITvPlayCallback, metadata: RaopNowPlaying?, generationId: Int) {
-        val artwork = metadata?.artwork?.takeIf { it.isNotEmpty() }?.let { bytes ->
-            runCatching { bytes.toArtworkMemory() }
-                .onFailure { Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to share the cover", it) }.getOrNull()
-        }
         val progress = metadata?.progress
-        runCatching {
+        fun send(artwork: android.os.Bundle?) = runCatching {
             target.onNowPlaying(
                 generationId,
                 metadata != null,
@@ -570,20 +569,28 @@ class SessionService : Service() {
                 artwork
             )
         }
-        // The call already duplicated the descriptor.
-        artwork?.close()
+        val bytes = metadata?.artwork
+        if (bytes == null || bytes.isEmpty()) {
+            send(null)
+        } else {
+            runCatching { bytes.withArtwork(cacheDir) { send(it) } }.onFailure {
+                Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to share the cover", it)
+                send(null)
+            }
+        }
     }
 
     private fun promoteToForeground(): Boolean {
-        val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            RECEIVER_CHANNEL_ID,
-            getString(R.string.receiver_channel),
-            NotificationManager.IMPORTANCE_LOW
-        )
-        manager?.createNotificationChannel(channel)
-
-        val notification = Notification.Builder(this, RECEIVER_CHANNEL_ID)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                RECEIVER_CHANNEL_ID,
+                getString(R.string.receiver_channel),
+                NotificationManager.IMPORTANCE_LOW
+            )
+            manager?.createNotificationChannel(channel)
+        }
+        val notification = NotificationCompat.Builder(this, RECEIVER_CHANNEL_ID)
             .setContentTitle(advertiseConfig.serviceName)
             .setContentText(getString(R.string.receiver_airplay_ready))
             .setSmallIcon(R.drawable.ic_receiver_notification)
@@ -596,7 +603,8 @@ class SessionService : Service() {
             .build()
 
         return runCatching {
-            startForeground(
+            ServiceCompat.startForeground(
+                this,
                 NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -709,7 +717,17 @@ class SessionService : Service() {
     private fun ensureBuffer(kind: Int): ParcelFileDescriptor? {
         val current = if (kind == 0) videoFd else audioFd
         if (current != null) return current
-        val rawFd = NativeSharedMemory.nativeCreateProducerBuffer(kind)
+        val rawFd = if (Build.VERSION.SDK_INT >= 26) {
+            NativeSharedMemory.nativeCreateProducerBuffer(kind, -1)
+        } else {
+            val bytes = if (kind == 0) NativeSharedMemory.VIDEO_BUFFER_BYTES else NativeSharedMemory.AUDIO_BUFFER_BYTES
+            runCatching {
+                anonymousBuffer(cacheDir, bytes).use { NativeSharedMemory.nativeCreateProducerBuffer(kind, it.fd) }
+            }.getOrElse {
+                Log.w(TAG, "Unable to reserve legacy buffer of $bytes bytes", it)
+                return null
+            }
+        }
         if (rawFd < 0) return null
         val descriptor = ParcelFileDescriptor.adoptFd(rawFd)
         if (kind == 0) videoFd = descriptor else audioFd = descriptor

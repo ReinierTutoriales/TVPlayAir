@@ -46,7 +46,7 @@ internal fun parseAnnouncedAudio(sdp: String): AnnouncedAudio {
         .firstOrNull { it.substringBefore('=').trim().equals(name, ignoreCase = true) }
         ?.substringAfter('=')?.trim()
     fun base64(name: String): ByteArray? = attributes[name]?.let { value ->
-        runCatching { java.util.Base64.getMimeDecoder().decode(value) }.getOrNull()
+        runCatching { kotlin.io.encoding.Base64.Mime.withPadding(kotlin.io.encoding.Base64.PaddingOption.ABSENT_OPTIONAL).decode(value) }.getOrNull()
     }
 
     val codec: RaopAudioCodec

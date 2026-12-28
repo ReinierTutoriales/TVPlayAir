@@ -167,7 +167,7 @@ class MirrorDecoder(
      */
     override fun continueWithoutSurface(): Boolean {
         val run = activeRun ?: return false
-        if (canKeepMirrorDecoder(Build.MODEL) && codec != null && run.running.get()) {
+        if (Build.VERSION.SDK_INT >= 26 && canKeepMirrorDecoder(Build.MODEL) && codec != null && run.running.get()) {
             val change = SurfaceChange(null)
             run.hidden = true
             run.surfaceChange.set(change)
@@ -227,7 +227,7 @@ class MirrorDecoder(
         // A codec may advertise dimensions but still fail configure/start for this Surface.
         // Some TVs also declare less than they decode, so the others are the last resort.
         for (candidate in candidates.sortedWith(
-            compareBy({ it.name == lastFailedCodec }, { it.name !in declared }, { !it.isHardwareAccelerated })
+            compareBy({ it.name == lastFailedCodec }, { it.name !in declared }, { !it.hardwareVideoDecoder })
         )) {
             if (!surface.isValid || !run.running.get()) return null
             val codecName = candidate.name
@@ -361,6 +361,7 @@ class MirrorDecoder(
         }
 
         fun changeSurface(change: SurfaceChange) {
+            if (Build.VERSION.SDK_INT < 26) return
             val surface = change.surface ?: (run.placeholder ?: SurfaceTexture(false).let { it to Surface(it) }
                 .also { run.placeholder = it }).second
             run.surface = surface
@@ -631,8 +632,8 @@ class MirrorDecoder(
                 }
             } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val outFmt = activeCodec.outputFormat
-                val codedWidth = outFmt.getInteger(MediaFormat.KEY_WIDTH, 0)
-                val codedHeight = outFmt.getInteger(MediaFormat.KEY_HEIGHT, 0)
+                val codedWidth = outFmt.integerOr(MediaFormat.KEY_WIDTH, 0)
+                val codedHeight = outFmt.integerOr(MediaFormat.KEY_HEIGHT, 0)
                 val cropWidth = cropSize(outFmt, "crop-left", "crop-right", codedWidth)
                 val cropHeight = cropSize(outFmt, "crop-top", "crop-bottom", codedHeight)
                 val size = mirrorPresentationSize(
@@ -662,8 +663,8 @@ class MirrorDecoder(
     }
 
     private fun cropSize(format: MediaFormat, startKey: String, endKey: String, codedSize: Int): Int {
-        val start = format.getInteger(startKey, -1)
-        val end = format.getInteger(endKey, -1)
+        val start = format.integerOr(startKey, -1)
+        val end = format.integerOr(endKey, -1)
         return if (start >= 0 && end in start until codedSize) end - start + 1 else 0
     }
 }

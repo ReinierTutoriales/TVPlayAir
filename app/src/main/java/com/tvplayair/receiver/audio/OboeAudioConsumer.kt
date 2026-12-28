@@ -4,13 +4,14 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.tvplayair.receiver.video.AudioHandoffController
 
 /**
- * Manages the native Google Oboe audio consumer and API 29+ AudioFocus lifecycle.
+ * Manages the native Google Oboe audio consumer and AudioFocus lifecycle.
  * Reads normalized PCM 16-bit / 48 kHz stereo frames from the consumer SharedRingBuffer.
  */
 class OboeAudioConsumer(context: Context) : AudioHandoffController {
@@ -91,7 +92,7 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
         }
     }
 
-    private val audioFocusRequest: AudioFocusRequest =
+    private val audioFocusRequest = if (Build.VERSION.SDK_INT >= 26) {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -102,6 +103,7 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
             .build()
+    } else null
 
     fun start(generationId: Int = currentGenerationId): Boolean {
         currentGenerationId = generationId
@@ -177,7 +179,11 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
             nativeSetMuted(false)
             return if (nativeIsRunning()) true else startOutput()
         }
-        return when (audioManager.requestAudioFocus(audioFocusRequest)) {
+        @Suppress("DEPRECATION")
+        val result = if (Build.VERSION.SDK_INT >= 26) {
+            audioManager.requestAudioFocus(requireNotNull(audioFocusRequest))
+        } else audioManager.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        return when (result) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 hasFocus = true
                 nativeSetDucked(false)
@@ -198,7 +204,12 @@ class OboeAudioConsumer(context: Context) : AudioHandoffController {
     }
 
     private fun abandonAudioFocus() {
-        audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        if (Build.VERSION.SDK_INT >= 26) {
+            audioManager.abandonAudioFocusRequest(requireNotNull(audioFocusRequest))
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(focusChangeListener)
+        }
         hasFocus = false
     }
 
