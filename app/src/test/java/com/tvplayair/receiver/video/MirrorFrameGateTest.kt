@@ -33,6 +33,22 @@ class MirrorFrameGateTest {
     }
 
     @Test
+    fun lateReportsDoNotRestartADecoderThatStillDelivers() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.awaitFirstFrame()
+        watchdog.onFrameRendered()
+        repeat(99) {
+            watchdog.onFrameQueued()
+            watchdog.onOutputReleased()
+            now += 100
+            assertFalse(watchdog.renderStalled())
+        }
+        now += 100
+        assertTrue(watchdog.renderStalled())
+    }
+
+    @Test
     fun timedOutDecoderCanResumeOnALaterKeyFrameWithABoundedRetry() {
         var now = 0L
         val watchdog = MirrorOutputWatchdog { now }
