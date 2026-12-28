@@ -172,4 +172,25 @@ class AudioTakeoverTest {
         takeover.onAudioStopped()
         assertFalse(takeover.claim(old))
     }
+
+    @Test
+    fun aFlushCannotCarryAudibleTimeAcrossASeek() {
+        takeover.onVideoStarted()
+        now += 3_000
+        takeover.onAudioSession(false)
+        takeover.onAudioDescribed()
+        assertEquals(null, play(390))
+        takeover.onAudioFlush()
+        assertEquals(400, play(500))
+    }
+
+    @Test
+    fun aPauseInvalidatesAnAlreadyQueuedDecision() {
+        takeover.onVideoStarted()
+        now += 3_000
+        val old = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+        takeover.onAudioFlush()
+        assertFalse(takeover.claim(old))
+        assertEquals(null, play(500, peak = 0))
+    }
 }

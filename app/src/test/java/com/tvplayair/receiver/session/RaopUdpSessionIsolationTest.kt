@@ -274,7 +274,14 @@ class RaopUdpSessionIsolationTest {
             assertTrue(receiver.ingestAudioDatagram(transport, beforeReset, beforeReset.size, iphone))
             assertEquals(2, decoded.single().second)
             decoded.clear()
-            receiver.onFlush(owner, newGeneration = currentGen, flushSeq = flushSeq)
+            var now = 0L
+            val takeover = AudioTakeover { now }
+            takeover.onVideoStarted()
+            now = 3_000
+            val queued = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+            receiver.onFlush(Any(), currentGen, flushSeq) { error("A different owner cannot flush the audio") }
+            receiver.onFlush(owner, currentGen, flushSeq, takeover::onAudioFlush)
+            assertFalse(takeover.claim(queued))
 
             // Same UDP transport and port remain active.
             assertSame(transport, receiver.currentTransportForTest())

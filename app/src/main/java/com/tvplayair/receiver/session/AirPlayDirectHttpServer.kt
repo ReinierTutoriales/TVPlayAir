@@ -152,7 +152,8 @@ class AirPlayDirectHttpServer(
         },
         onAudioDescribed = audioTakeover::onAudioDescribed,
         onAudioSession = audioTakeover::onAudioSession,
-        onAudioStopped = audioTakeover::onAudioStopped
+        onAudioStopped = audioTakeover::onAudioStopped,
+        onAudioFlush = audioTakeover::onAudioFlush
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
@@ -394,10 +395,7 @@ class AirPlayDirectHttpServer(
         key: AirPlayPlaybackEvents.SessionKey
     ) {
         val channel = AirPlayPlaybackEvents.Channel(key, socket)
-        playbackEvents.attach(channel) {
-            // Otherwise a video waits for the whole timeout after a short network failure.
-            fcupRequests.askAllAgain().forEach(::repeatFcupRequest)
-        }
+        playbackEvents.attach(channel, ::repeatPendingFcupRequests)
         try {
             socket.soTimeout = EVENT_ACK_TIMEOUT_MS
             val cseq = currentRequestCSeq.get()
@@ -445,7 +443,7 @@ class AirPlayDirectHttpServer(
                 if (event.closeAfterDelivery) break
             }
         } finally {
-            playbackEvents.detach(channel)
+            playbackEvents.detach(channel, ::repeatPendingFcupRequests)
         }
     }
 
@@ -533,6 +531,10 @@ class AirPlayDirectHttpServer(
             Log.i(TAG, "Ignoring unmatched FCUP response id=$reqId")
         }
         return true
+    }
+
+    private fun repeatPendingFcupRequests() {
+        fcupRequests.askAllAgain().forEach(::repeatFcupRequest)
     }
 
     private fun repeatFcupRequest(request: FcupRequests.Request) {

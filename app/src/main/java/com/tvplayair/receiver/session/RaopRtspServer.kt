@@ -39,7 +39,8 @@ internal class RaopRtspServer(
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> },
     private val onAudioDescribed: () -> Unit = {},
     private val onAudioSession: (ofMirroring: Boolean) -> Unit = {},
-    private val onAudioStopped: () -> Unit = {}
+    private val onAudioStopped: () -> Unit = {},
+    private val onAudioFlush: () -> Unit = {}
 ) {
     companion object {
         private const val ARTWORK_SIDE = 1_080
@@ -504,7 +505,7 @@ internal class RaopRtspServer(
                 nowPlaying.onFlush(source)
                 nowPlaying.withOwner(source) {
                     val nextGen = generationId.incrementAndGet()
-                    audioReceiver.onFlush(source, nextGen, flushSeq)
+                    audioReceiver.onFlush(source, nextGen, flushSeq, onAudioFlush)
                     listener.onAudioStreamStarted(nextGen)
                 }
                 Log.i(TAG, "-> FLUSH 200 OK (cseq=$cseq gen=${generationId.get()})")

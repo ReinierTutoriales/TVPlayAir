@@ -59,10 +59,16 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
         audibleMs = 0.0
     }
 
+    /** A seek keeps the track description, but only new audio may displace the video. */
     @Synchronized
-    fun onAudioStopped() {
+    fun onAudioFlush() {
         pending = null
         audibleMs = 0.0
+    }
+
+    @Synchronized
+    fun onAudioStopped() {
+        onAudioFlush()
         describedAfterVideo = false
         audioStartedDuringVideo = false
     }

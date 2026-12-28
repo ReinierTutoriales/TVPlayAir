@@ -540,10 +540,12 @@ class RaopAudioRtpReceiver(
         }
     }
 
-    fun onFlush(owner: Any?, newGeneration: Int, flushSeq: Int?) {
+    fun onFlush(owner: Any?, newGeneration: Int, flushSeq: Int?, onAccepted: () -> Unit = {}) {
         synchronized(decodeLock) {
             val current = activeTransport ?: return
             if (current.closed.get() || (owner != null && current.owner !== owner)) return
+            // Invalidate the old PCM decision before the next generation can produce sound.
+            onAccepted()
             current.generation = newGeneration
             clockAnchor = null
             jitterBuffer.reset(initialSeq = flushSeq, preserveActiveSsrc = true)

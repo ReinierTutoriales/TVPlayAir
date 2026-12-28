@@ -110,11 +110,17 @@ internal class AirPlayPlaybackEvents(
     }
 
     @Synchronized
-    fun detach(connection: Channel) {
+    fun detach(connection: Channel, onFallback: () -> Unit = {}) {
+        val wasActive = activeReverse() === connection
         if (channel === connection) channel = null
         if (standbyChannel === connection) standbyChannel = null
-        if (activeReverse() == null && reverseReady.isDone) {
-            reverseReady = CompletableFuture()
+        val remaining = activeReverse()
+        if (remaining == null) {
+            if (reverseReady.isDone) reverseReady = CompletableFuture()
+        } else if (wasActive && !stopRequested) {
+            // This channel connected before the failure, so attach cannot retry the lost requests.
+            currentEvent?.let { remaining.offer(it, onEventEvicted) }
+            onFallback()
         }
     }
 
