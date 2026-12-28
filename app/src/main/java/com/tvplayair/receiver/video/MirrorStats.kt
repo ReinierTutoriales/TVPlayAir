@@ -8,6 +8,7 @@ internal data class MirrorReport(
     val received: Int,
     val shown: Int,
     val fps: Int,
+    val periodNs: Long,
     val megabits: Double,
     /** 95 of 100 pictures appear at most this far from the rhythm of the phone. */
     val jitterMs: Int,
@@ -19,7 +20,9 @@ internal data class MirrorReport(
     fun summary(video: MirrorVideoConfig, codec: String): String {
         val format = if (video.mimeType.endsWith("hevc")) "HEVC" else "H.264"
         val sound = behindSoundMs?.let { " · sonido $it ms" }.orEmpty()
-        return "${video.width}×${video.height} · $format · $shown/$received en 5 s · ${"%.1f".format(Locale.ROOT, megabits)} Mbit/s · " +
+        val seconds = "%.1f".format(Locale.ROOT, periodNs / 1_000_000_000.0)
+        return "${video.width}×${video.height} · $format · $fps fps · $shown/$received en $seconds s · " +
+            "${"%.1f".format(Locale.ROOT, megabits)} Mbit/s · " +
             "ritmo $jitterMs ms · pausa $pauseMs ms$sound · $codec"
     }
 }
@@ -54,6 +57,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         val sound = audioClockOffsetNs()
         val report = MirrorReport(
             received = received,
+            periodNs = periodNs,
             shown = offsetsNs.size,
             fps = (offsetsNs.size * 1_000_000_000.0 / periodNs + 0.5).toInt(),
             megabits = bytes * 8_000.0 / periodNs,
@@ -62,12 +66,23 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
             behindSoundMs = if (sound == Long.MIN_VALUE) null
             else ((offsetsNs.sorted()[offsetsNs.size / 2] - sound) / 1_000_000L).toInt()
         )
-        startedNs = shownNs
+        startWindow(shownNs)
+        return report
+    }
+
+    @Synchronized
+    fun reset() {
+        lastPtsNs = 0L
+        lastShownNs = 0L
+        startWindow(0L)
+    }
+
+    private fun startWindow(startNs: Long) {
+        startedNs = startNs
         received = 0
         bytes = 0L
         errorsMs.clear()
         offsetsNs.clear()
-        return report
     }
 
     private companion object {

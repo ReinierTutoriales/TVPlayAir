@@ -2,6 +2,7 @@ package com.tvplayair.receiver.video
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MirrorStatsTest {
@@ -23,5 +24,30 @@ class MirrorStatsTest {
         assertEquals(0, found.jitterMs)
         assertEquals(60, found.behindSoundMs)
         assertNull(stats.onShown(9_000_000L, 9_000_000_000L))
+    }
+
+    @Test
+    fun delayedReportShowsActualDurationAndRate() {
+        val stats = MirrorStats { Long.MIN_VALUE }
+        stats.onShown(1_000_000, 1_000_000_000)
+        val report = requireNotNull(stats.onShown(9_000_000, 9_000_000_000))
+        val summary = report.summary(MirrorVideoConfig(), "codec")
+        assertTrue(summary, summary.contains("8.0 s"))
+        assertTrue(summary, summary.contains("${report.fps} fps"))
+    }
+
+    @Test
+    fun hiddenTimeAndEarlierPicturesStayOutOfTheNextReport() {
+        val stats = MirrorStats { Long.MIN_VALUE }
+        stats.onReceived(100)
+        stats.onShown(1_000_000, 1_000_000_000)
+        stats.reset()
+        stats.onReceived(100)
+        assertNull(stats.onShown(2_000_000, 10_000_000_000))
+        stats.onReceived(100)
+        val report = requireNotNull(stats.onShown(7_000_000, 15_000_000_000))
+        assertEquals(2, report.received)
+        assertEquals(2, report.shown)
+        assertEquals(0, report.pauseMs)
     }
 }

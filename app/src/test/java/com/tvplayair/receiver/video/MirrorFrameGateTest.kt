@@ -230,4 +230,10 @@ class MirrorFrameGateTest {
         assertTrue(watchdog.onFrameRendered(200))
         assertFalse(watchdog.recoveryExpired())
     }
+
+    @Test
+    fun affectedFireStickReleasesTheDecoderInsteadOfSwitchingSurfaces() {
+        assertFalse(canKeepMirrorDecoder("AFTKM"))
+        assertTrue(canKeepMirrorDecoder("onn 4K"))
+    }
 }

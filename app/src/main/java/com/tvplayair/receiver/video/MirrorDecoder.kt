@@ -22,6 +22,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+// Switching from a placeholder to a display leaks video memory on this Fire TV Stick.
+// https://github.com/androidx/media/issues/3634
+internal fun canKeepMirrorDecoder(model: String): Boolean = model != "AFTKM"
+
 data class MirrorVideoConfig(
     val mimeType: String = MediaFormat.MIMETYPE_VIDEO_AVC,
     val width: Int = 1920,
@@ -163,7 +167,7 @@ class MirrorDecoder(
      */
     override fun continueWithoutSurface(): Boolean {
         val run = activeRun ?: return false
-        if (codec != null && run.running.get()) {
+        if (canKeepMirrorDecoder(Build.MODEL) && codec != null && run.running.get()) {
             val change = SurfaceChange(null)
             run.hidden = true
             run.surfaceChange.set(change)
@@ -360,7 +364,10 @@ class MirrorDecoder(
                 .also { run.placeholder = it }).second
             run.surface = surface
             run.withoutScreen = change.surface == null
-            if (run.withoutScreen) outputWatchdog.hideScreen()
+            if (run.withoutScreen) {
+                outputWatchdog.hideScreen()
+                run.stats.reset()
+            }
             val current = activeCodec
             if (current == null) {
                 if (!run.withoutScreen) outputWatchdog.awaitFirstFrame(System.nanoTime())
@@ -448,7 +455,6 @@ class MirrorDecoder(
                 continue
             }
 
-            run.stats.onReceived(payloadSize)
             if ((flags and MirrorFrameGate.FLAG_CODEC_CONFIG) != 0) {
                 val configBytes = ByteArray(payloadSize)
                 packetBuffer.position(MirrorFrameGate.PACKET_HEADER_BYTES)
@@ -473,6 +479,8 @@ class MirrorDecoder(
                     // Identical SPS/PPS already configured on activeCodec; skip duplicate re-config buffer.
                     continue
                 }
+            } else if (!run.withoutScreen) {
+                run.stats.onReceived(payloadSize)
             }
 
             if (!frameGate.shouldSubmitFrame(flags)) {
