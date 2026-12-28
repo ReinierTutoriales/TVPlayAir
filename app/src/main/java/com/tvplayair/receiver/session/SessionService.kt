@@ -717,17 +717,7 @@ class SessionService : Service() {
     private fun ensureBuffer(kind: Int): ParcelFileDescriptor? {
         val current = if (kind == 0) videoFd else audioFd
         if (current != null) return current
-        val rawFd = if (Build.VERSION.SDK_INT >= 26) {
-            NativeSharedMemory.nativeCreateProducerBuffer(kind, -1)
-        } else {
-            val bytes = if (kind == 0) NativeSharedMemory.VIDEO_BUFFER_BYTES else NativeSharedMemory.AUDIO_BUFFER_BYTES
-            runCatching {
-                anonymousBuffer(cacheDir, bytes).use { NativeSharedMemory.nativeCreateProducerBuffer(kind, it.fd) }
-            }.getOrElse {
-                Log.w(TAG, "Unable to reserve legacy buffer of $bytes bytes", it)
-                return null
-            }
-        }
+        val rawFd = NativeSharedMemory.nativeCreateProducerBuffer(kind)
         if (rawFd < 0) return null
         val descriptor = ParcelFileDescriptor.adoptFd(rawFd)
         if (kind == 0) videoFd = descriptor else audioFd = descriptor

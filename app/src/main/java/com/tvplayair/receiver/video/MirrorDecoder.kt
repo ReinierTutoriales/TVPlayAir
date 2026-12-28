@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 // Switching from a placeholder to a display leaks video memory on this Fire TV Stick.
-// https://github.com/androidx/media/issues/3634
 internal fun canKeepMirrorDecoder(model: String): Boolean = model != "AFTKM"
 
 data class MirrorVideoConfig(
