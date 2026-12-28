@@ -42,6 +42,12 @@ android {
                 }
             }
         }
+        // The signed APK gets the same optimization as the test APK.
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
 
     buildFeatures {
