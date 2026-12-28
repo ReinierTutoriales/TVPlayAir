@@ -57,12 +57,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34]
-        part: [rhythm]
+        api: [24, 28]
+        part: [picture]
         apk: [new]
-        round: [1, 2, 3, 4, 5, 6]
-        include:
-          - {api: 34, part: picture, apk: new, round: 1}
+        round: [1]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
