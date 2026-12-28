@@ -9,9 +9,9 @@ import org.junit.Test
 class MirrorFrameGateTest {
 
     @Test
-    fun legacyOutputProgressDoesNotConfirmStartupOrRecovery() {
+    fun outputProgressDoesNotConfirmStartupOrRecovery() {
         var now = 0L
-        val watchdog = MirrorOutputWatchdog(allowLegacyOutputProgress = true) { now }
+        val watchdog = MirrorOutputWatchdog { now }
         watchdog.awaitFirstFrame()
         repeat(8) { watchdog.onFrameQueued() }
         now += 2_000
@@ -33,18 +33,19 @@ class MirrorFrameGateTest {
     }
 
     @Test
-    fun lateReportsDoNotRestartADecoderThatStillDelivers() {
+    fun lostReportsDoNotRestartADecoderThatStillDelivers() {
         var now = 0L
         val watchdog = MirrorOutputWatchdog { now }
         watchdog.awaitFirstFrame()
         watchdog.onFrameRendered()
-        repeat(99) {
+        repeat(300) {
             watchdog.onFrameQueued()
             watchdog.onOutputReleased()
             now += 100
             assertFalse(watchdog.renderStalled())
         }
-        now += 100
+        repeat(20) { watchdog.onFrameQueued() }
+        now += 2_000
         assertTrue(watchdog.renderStalled())
     }
 
@@ -226,7 +227,7 @@ class MirrorFrameGateTest {
     @Test
     fun returningToTheScreenRequiresFreshRenderConfirmation() {
         var now = 0L
-        val watchdog = MirrorOutputWatchdog(allowLegacyOutputProgress = true) { now }
+        val watchdog = MirrorOutputWatchdog { now }
         watchdog.onFrameRendered()
         repeat(16) { watchdog.onFrameQueued() }
         now += 10_000

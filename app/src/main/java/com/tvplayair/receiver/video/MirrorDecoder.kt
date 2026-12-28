@@ -130,10 +130,7 @@ class MirrorDecoder(
                     frameGate.resetGate()
                     // The previous decoder may have taken the key frame of this stream.
                     NativeSharedMemory.nativeRequestVideoRestart(run.epoch)
-                    val watchdog = MirrorOutputWatchdog(
-                        allowLegacyOutputProgress = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-                        elapsedMs = SystemClock::elapsedRealtime
-                    )
+                    val watchdog = MirrorOutputWatchdog(SystemClock::elapsedRealtime)
                     codec = frameGate.getCachedCodecConfig()?.let { createAndConfigureCodec(run, it, watchdog) }
                     decodeLoop(run, watchdog)
                 }
@@ -722,17 +719,13 @@ private class PicturesInDecoder {
 }
 
 /** Shared by the decoder worker and the active codec's render callback. */
-internal class MirrorOutputWatchdog(
-    private val allowLegacyOutputProgress: Boolean = false,
-    private val elapsedMs: () -> Long
-) {
+internal class MirrorOutputWatchdog(private val elapsedMs: () -> Long) {
     private companion object {
         // A decoder may keep a few pictures while the screen of the phone does not change.
         const val PENDING_FRAME_THRESHOLD = 16
         const val STARTUP_FRAME_THRESHOLD = 8
         const val STALL_TIMEOUT_MS = 2_000L
         const val RECOVERY_TIMEOUT_MS = 5_000L
-        const val UNREPORTED_TIMEOUT_MS = 10_000L
     }
 
     private var visibleSinceNs: Long? = Long.MIN_VALUE
@@ -832,12 +825,10 @@ internal class MirrorOutputWatchdog(
     fun renderStalled(): Boolean {
         val threshold = if (hasRendered) PENDING_FRAME_THRESHOLD else STARTUP_FRAME_THRESHOLD
         if (recoveryStartedMs != null || queuedFrames < threshold) return false
-        val now = elapsedMs()
-        // Android can delay its reports on a busy TV. Starting again a decoder that still delivers pictures would
-        // stop the image for seconds.
+        // A busy TV can lose the reports of Android for many seconds while the pictures appear. Starting again a
+        // decoder that still delivers them would stop the image.
         val started = if (hasRendered) maxOf(waitingSinceMs, lastOutputMs ?: waitingSinceMs) else waitingSinceMs
-        return now - started >= STALL_TIMEOUT_MS ||
-            (!allowLegacyOutputProgress && now - waitingSinceMs >= UNREPORTED_TIMEOUT_MS)
+        return elapsedMs() - started >= STALL_TIMEOUT_MS
     }
 }
 

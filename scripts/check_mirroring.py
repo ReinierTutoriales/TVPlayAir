@@ -130,10 +130,12 @@ class MirrorTv(Tv):
             scale = min(frame.shape[1] / width, frame.shape[0] / height)
             shown = frame[int((frame.shape[0] - height * scale) / 2):, int((frame.shape[1] - width * scale) / 2):]
             wide, high = int(width * scale), int(height * scale)
-            edge = shown[int(high * 0.5) - 4:int(high * 0.5) + 4, int(wide * 0.05) - 4:int(wide * 0.05) + 4]
-            edge = edge.reshape(-1, 3).mean(axis=0)
             expected = np.array(COLORS[color])
-            if edge.max() < 100 or np.abs(edge / edge.max() - expected / expected.max()).max() > 0.2:
+            # Both sides, because a tile of the home screen can have the color of the phone.
+            edges = [shown[int(high * 0.5) - 4:int(high * 0.5) + 4, int(wide * x) - 4:int(wide * x) + 4]
+                     .reshape(-1, 3).mean(axis=0) for x in (0.05, 0.95)]
+            if any(edge.max() < 100 or np.abs(edge / edge.max() - expected / expected.max()).max() > 0.2
+                   for edge in edges):
                 continue
             rows = [0, 0]
             values = [shown[(top + bottom) // 2 - 4:(top + bottom) // 2 + 4,
@@ -144,7 +146,7 @@ class MirrorTv(Tv):
                 value = shown[middle - 4:middle + 4, center - 4:center + 4].mean()
                 if 70 < value < 185:
                     self.damage.append((time.monotonic(), f"bit {bit} is neither black nor white: {value:.0f}, "
-                                                          f"edge {edge.round()}, all {np.round(values).astype(int)}"))
+                                                          f"edges {np.round(edges)}, all {np.round(values).astype(int)}"))
                     return "damaged", None
                 rows[row] |= int(value > 128) << bit
             if rows[0] ^ rows[1] != 2**BITS - 1:
