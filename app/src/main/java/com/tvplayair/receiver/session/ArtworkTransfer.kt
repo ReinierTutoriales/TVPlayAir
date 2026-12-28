@@ -15,7 +15,7 @@ internal fun anonymousBuffer(directory: File, bytes: Long): ParcelFileDescriptor
     val file = File.createTempFile("tvplayair-", null, directory)
     try {
         return RandomAccessFile(file, "rw").use { buffer ->
-            Os.unlink(file.absolutePath)
+            check(file.delete()) { "Unable to unlink temporary buffer" }
             Os.posix_fallocate(buffer.fd, 0, bytes)
             ParcelFileDescriptor.dup(buffer.fd)
         }
