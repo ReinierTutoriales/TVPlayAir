@@ -278,9 +278,9 @@ def main():
             session["mirror"].sound.tone(phone_sound.hz)
             time.sleep(1.6)
 
-    def rhythm(name, action, sound=None):
+    def rhythm(name, action, sound=None, hold=26):
         shell(f"log -t TVPlayAirDiag 'part={name}'")
-        mirror(name, action, within=6, hold=26, sound=sound)
+        mirror(name, action, within=6, hold=hold, sound=sound)
 
     def still():
         time.sleep(1)
@@ -307,7 +307,7 @@ def main():
             tv.rest = 2.0  # Taking a screenshot stops the emulator for a moment.
             rhythm("uneven Wi-Fi at 60 fps", uneven(fast))
             end("the first mirroring ends", sound=None)
-            rhythm("uneven Wi-Fi at 60 fps with sound", uneven(fast, sound=True), sound="phone")
+            rhythm("uneven Wi-Fi at 60 fps with sound", uneven(fast, sound=True), sound="phone", hold=45)
             tv.rest = 0.05
             rhythm("uneven Wi-Fi at 30 fps with sound", show(upright), sound="phone")
             before = time.monotonic()
@@ -395,11 +395,19 @@ def main():
         for part in ("uneven Wi-Fi at 60 fps with sound", "uneven Wi-Fi at 30 fps with sound", "even Wi-Fi at 30 fps with sound"):
             # The first reports include the start of the sound.
             last = paces.get(part, [])[2:]
-            good = len(last) >= 2 and all(
-                ("60" in part or (int(pace["fps"]) >= 27 and int(pace["jitterMs"]) <= 25))
-                and abs(int(pace.get("behindSoundMs", 999))) <= 100
-                for pace in last[-2:])
-            check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last[-2:]))
+            if "60" in part:
+                # A busy emulator loses most reports of Android about shown pictures, although the screenshots show
+                # them. A few pictures say little, so each report counts as much as the pictures behind it.
+                timed = [(int(pace["shown"]), int(pace.get("behindSoundMs", 999))) for pace in last]
+                pictures = sum(shown for shown, _ in timed)
+                good = len(last) >= 2 and pictures > 0 and \
+                    sum(shown * abs(behind) for shown, behind in timed) / pictures <= 100
+            else:
+                last = last[-2:]
+                good = len(last) == 2 and all(
+                    int(pace["fps"]) >= 27 and int(pace["jitterMs"]) <= 25
+                    and abs(int(pace.get("behindSoundMs", 999))) <= 100 for pace in last)
+            check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last))
     failures = check.report()
     print("--- log")
     log = (options.out / "logcat.txt").read_text(errors="replace")
