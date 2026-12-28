@@ -38,7 +38,8 @@ internal class RaopRtspServer(
     private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> },
     private val onAudioDescribed: () -> Unit = {},
-    private val onAudioSession: (ofMirroring: Boolean) -> Unit = {}
+    private val onAudioSession: (ofMirroring: Boolean) -> Unit = {},
+    private val onAudioStopped: () -> Unit = {}
 ) {
     companion object {
         private const val ARTWORK_SIDE = 1_080
@@ -131,6 +132,7 @@ internal class RaopRtspServer(
         synchronized(nowPlaying) {
             nowPlaying.clear()
             audioReceiver.stop()
+            onAudioStopped()
         }
         timingAndEventServers.stop()
         runCatching { serverSocket?.close() }
@@ -538,6 +540,7 @@ internal class RaopRtspServer(
     private fun stopAudioStream() {
         val stoppedGen = generationId.get()
         audioReceiver.stop()
+        onAudioStopped()
         listener.onAudioStreamStopped(stoppedGen)
     }
 

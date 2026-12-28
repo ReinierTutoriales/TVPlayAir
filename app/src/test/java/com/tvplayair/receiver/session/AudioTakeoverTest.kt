@@ -13,7 +13,10 @@ class AudioTakeoverTest {
     private fun play(ms: Int, peak: Int = 5_000): Int? {
         for (elapsed in 10..ms step 10) {
             now += 10
-            if (takeover.onPcm(peak, 10.0)) return elapsed
+            takeover.onPcm(peak, 10.0)?.let {
+                assertTrue(takeover.claim(it))
+                return elapsed
+            }
         }
         return null
     }
@@ -53,7 +56,7 @@ class AudioTakeoverTest {
         takeover.onVideoStarted()
         now += 60_000
         takeover.onVideoEnded()
-        assertFalse(takeover.onPcm(0, 10.0))
+        assertEquals(null, takeover.onPcm(0, 10.0))
         assertEquals(800, play(5_000))
         takeover.onVideoStarted()
         now += 60_000
@@ -135,5 +138,38 @@ class AudioTakeoverTest {
         takeover.onAudioSession(true)
         takeover.onAudioDescribed()
         assertEquals(null, play(6_000))
+    }
+
+    @Test
+    fun replacementTransportCanTakeOverWhileEarlierDecisionIsQueued() {
+        takeover.onVideoStarted()
+        now += 3_000
+        val old = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+        takeover.onAudioSession(false)
+        assertFalse(takeover.claim(old))
+        takeover.onAudioDescribed()
+        assertEquals(400, play(500))
+    }
+
+    @Test
+    fun queuedAudioCannotStopANewerVideoOrConsumeItsDecision() {
+        takeover.onVideoStarted()
+        now += 3_000
+        val old = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+        takeover.onVideoStarted()
+        now += 3_000
+        val current = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+        assertFalse(takeover.claim(old))
+        assertTrue(takeover.claim(current))
+        assertFalse(takeover.claim(current))
+    }
+
+    @Test
+    fun stoppedTransportCannotPresentQueuedAudio() {
+        takeover.onVideoStarted()
+        now += 3_000
+        val old = requireNotNull(takeover.onPcm(5_000, 1_500.0))
+        takeover.onAudioStopped()
+        assertFalse(takeover.claim(old))
     }
 }

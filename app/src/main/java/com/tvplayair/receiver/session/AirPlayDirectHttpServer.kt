@@ -118,10 +118,9 @@ class AirPlayDirectHttpServer(
         Thread(runnable, "TVPlayAir-Takeover").apply { isDaemon = true }
     }
 
-    private fun presentAudio(replacedVideo: Long?) = synchronized(playbackEvents) {
+    private fun presentAudio(decision: AudioTakeover.Decision) = synchronized(playbackEvents) {
+        if (!audioTakeover.claim(decision)) return@synchronized
         val playing = playbackEvents.playingId()
-        // A video that started after this audio was heard keeps the TV.
-        if (playing != null && playing != replacedVideo) return@synchronized
         endedItem = null
         if (playing != null) {
             playbackEvents.yieldToAudio(playing) { id ->
@@ -142,18 +141,18 @@ class AirPlayDirectHttpServer(
         sharedGenerationId = generationId,
         httpConnectionHandler = ::handleHttpConnection,
         onPcm = { peak, durationMs ->
-            if (audioTakeover.onPcm(peak, durationMs)) {
-                val replacedVideo = playbackEvents.playingId()
+            audioTakeover.onPcm(peak, durationMs)?.let { decision ->
                 // Leave the UDP thread, which holds the decoder lock.
                 try {
-                    takeoverExecutor.execute { presentAudio(replacedVideo) }
+                    takeoverExecutor.execute { presentAudio(decision) }
                 } catch (_: RejectedExecutionException) {
                     Log.i(TAG, "Audio takeover ignored while the receiver stops")
                 }
             }
         },
         onAudioDescribed = audioTakeover::onAudioDescribed,
-        onAudioSession = audioTakeover::onAudioSession
+        onAudioSession = audioTakeover::onAudioSession,
+        onAudioStopped = audioTakeover::onAudioStopped
     )
 
     override fun start(config: AirPlayServerConfig): Boolean {
