@@ -99,4 +99,41 @@ class AudioTakeoverTest {
         takeover.onAudioSession(ofMirroring = false)
         assertEquals(1_500, play(5_000))
     }
+
+    @Test
+    fun aNewSessionDescribedJustBeforeTheBoundaryIsNotIgnored() {
+        takeover.onVideoStarted()
+        now += 990
+        takeover.onAudioSession(false)
+        takeover.onAudioDescribed()
+        assertEquals(400, play(1_000))
+    }
+
+    @Test
+    fun aNewSessionStillWaitsForTheVideoStartupGuard() {
+        takeover.onVideoStarted()
+        now += 100
+        takeover.onAudioSession(false)
+        takeover.onAudioDescribed()
+        assertEquals(null, play(890))
+        assertEquals(400, play(500))
+    }
+
+    @Test
+    fun anotherTransportDoesNotInheritThePreviousDescription() {
+        takeover.onVideoStarted()
+        now += 1_500
+        takeover.onAudioDescribed()
+        takeover.onAudioSession(false)
+        assertEquals(null, play(1_000))
+    }
+
+    @Test
+    fun renegotiatedMirrorSoundDoesNotInterruptVideo() {
+        takeover.onVideoStarted()
+        now += 100
+        takeover.onAudioSession(true)
+        takeover.onAudioDescribed()
+        assertEquals(null, play(6_000))
+    }
 }

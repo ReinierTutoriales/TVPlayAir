@@ -10,6 +10,7 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
     private var superseded = false
     private var videoPlaying = false
     private var videoStartedAtMs = 0L
+    private var audioStartedDuringVideo = false
     private var describedAfterVideo = false
     private var audibleMs = 0.0
     private var lastAudibleAtMs = 0L
@@ -19,6 +20,7 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
     fun onVideoStarted() {
         superseded = true
         videoPlaying = true
+        audioStartedDuringVideo = false
         audibleMs = 0.0
         describedAfterVideo = false
         videoStartedAtMs = nowMs()
@@ -37,13 +39,17 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
     @Synchronized
     fun onAudioSession(ofMirroring: Boolean) {
         mirrorSound = ofMirroring
+        audioStartedDuringVideo = videoPlaying && !ofMirroring
+        describedAfterVideo = false
         audibleMs = 0.0
     }
 
     /** The sender described what its audio session plays. With sound, that is a choice after the video. */
     @Synchronized
     fun onAudioDescribed() {
-        if (!videoPlaying || describedAfterVideo || nowMs() - videoStartedAtMs < DESCRIPTION_SETTLE_MS) return
+        if (!videoPlaying || describedAfterVideo || mirrorSound) return
+        // An existing stream can describe its old song late. A new transport may describe it only once.
+        if (!audioStartedDuringVideo && nowMs() - videoStartedAtMs < DESCRIPTION_SETTLE_MS) return
         describedAfterVideo = true
         audibleMs = 0.0
     }
@@ -54,7 +60,8 @@ internal class AudioTakeover(private val nowMs: () -> Long) {
         if (!superseded || peak < AUDIBLE_PEAK || (videoPlaying && mirrorSound)) return false
         val now = nowMs()
         // Audio that the sender had already buffered can still arrive.
-        if (videoPlaying && !describedAfterVideo && now - videoStartedAtMs < SETTLE_MS) return false
+        val guardMs = if (describedAfterVideo) DESCRIPTION_SETTLE_MS else SETTLE_MS
+        if (videoPlaying && now - videoStartedAtMs < guardMs) return false
         if (now - lastAudibleAtMs > MAX_GAP_MS) audibleMs = 0.0
         lastAudibleAtMs = now
         audibleMs += durationMs
