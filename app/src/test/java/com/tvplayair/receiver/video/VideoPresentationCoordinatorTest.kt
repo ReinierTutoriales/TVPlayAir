@@ -95,7 +95,7 @@ class VideoPresentationCoordinatorTest {
         mirror.failStart = true
         assertFalse(coordinator.startMirror(reconfigured = true))
         assertEquals(PresentationState.RECOVERING, coordinator.state)
-        assertEquals(listOf("surface.showMirror", "mirror.start", "surface.hideAll"), events)
+        assertEquals(listOf("mirror.start", "surface.hideAll"), events)
     }
 
     @Test
@@ -510,7 +510,7 @@ class VideoPresentationCoordinatorTest {
         assertTrue(coordinator.startMirror())
         events.clear()
         assertTrue(coordinator.startMirror(reconfigured = true))
-        assertEquals(listOf("surface.showMirror", "mirror.start"), events)
+        assertEquals(listOf("mirror.start"), events)
 
         mirror.failStart = true
         assertFalse(coordinator.startMirror(reconfigured = true))

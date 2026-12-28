@@ -7,7 +7,8 @@ internal class MirrorFrame(
     val generation: Int,
     val hevc: Boolean,
     val keyFrame: Boolean,
-    val receivedMs: Long
+    /** On System.nanoTime(), which the process of the screen also uses. */
+    val receivedNs: Long = 0L
 )
 
 /**
@@ -21,7 +22,8 @@ internal class MirrorStream(
     private val maxBytes: Int = 24 * 1024 * 1024,
     private val nowMs: () -> Long
 ) {
-    class Next(val frame: MirrorFrame, val outdated: Boolean)
+    /** [followed] means that a newer picture already waits behind this one. */
+    class Next(val frame: MirrorFrame, val followed: Boolean)
 
     private val lock = Object()
     private val frames = ArrayList<MirrorFrame>()
@@ -64,9 +66,7 @@ internal class MirrorStream(
         if (!hasNext()) lock.wait(if (frames.isEmpty()) emptyWaitMs else waitMs)
         if (!hasNext()) return null
         val index = (position - firstPosition).toInt()
-        val frame = frames[index]
-        // The decoder needs an old picture, but the person does not. The newest one is always shown.
-        Next(frame, index < frames.lastIndex && nowMs() - frame.receivedMs > OUTDATED_MS)
+        Next(frames[index], followed = index < frames.lastIndex)
     }
 
     /** [frame] reached the decoder. */
@@ -102,7 +102,6 @@ internal class MirrorStream(
 
     companion object {
         const val CONSUMER_TIMEOUT_MS = 8_000L
-        private const val OUTDATED_MS = 250L
 
         fun isKeyFrame(data: ByteArray, hevc: Boolean): Boolean {
             var offset = 0

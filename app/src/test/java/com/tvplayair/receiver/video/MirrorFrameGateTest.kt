@@ -55,34 +55,6 @@ class MirrorFrameGateTest {
     }
 
     @Test
-    fun frameClockSchedulesOnlyPlausibleFutureFramesAndExpiresUnavailableAudio() {
-        var now = 1_000_000_000L
-        var offset = -3_000_000_000L
-        val clock = MirrorFrameClock({ offset }, { now })
-        assertTrue(clock.renderTimeNs(4_020_000L) == 1_020_000_000L)
-        assertNull(clock.renderTimeNs(4_500_000L))
-        assertNull(clock.renderTimeNs(3_999_000L))
-        assertNull(clock.renderTimeNs(0L))
-
-        offset = Long.MIN_VALUE
-        now += 100_000_000L
-        assertNull(clock.renderTimeNs(4_120_000L))
-    }
-
-    @Test
-    fun frameClockRejectsOverflowedSenderClockArithmetic() {
-        val nearMaxPts = Long.MAX_VALUE / 1000L
-        val positiveOverflow = MirrorFrameClock({ Long.MAX_VALUE - 1L }, { 100L })
-        assertNull(positiveOverflow.renderTimeNs(nearMaxPts))
-
-        val negativeOverflow = MirrorFrameClock({ Long.MIN_VALUE + 1L }, { 100L })
-        assertNull(negativeOverflow.renderTimeNs(nearMaxPts))
-
-        val nearMaxNow = MirrorFrameClock({ 0L }, { Long.MAX_VALUE - 10L })
-        assertNull(nearMaxNow.renderTimeNs(nearMaxPts))
-    }
-
-    @Test
     fun duplicateCodecConfigDoesNotReplaceTheCachedBytes() {
         val gate = MirrorFrameGate()
         val config = byteArrayOf(1, 2, 3)

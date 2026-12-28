@@ -68,7 +68,7 @@ static void testHvccLengthPrefixedToAnnexBRoundTrip() {
 
     SessionProducer producer;
     assert(producer.writeVideoFrame(
-        videoRing, 12345678ULL, hvcc.data(), hvcc.size(), true, true, 7) == RingResult::Ok);
+        videoRing, 12345678ULL, hvcc.data(), hvcc.size(), true, true, 7, 0u, 87654321) == RingResult::Ok);
 
     std::array<uint8_t, 256> raw{};
     uint32_t outSize = 0;
@@ -78,6 +78,7 @@ static void testHvccLengthPrefixedToAnnexBRoundTrip() {
     VideoFramePacketHeader hdr{};
     std::memcpy(&hdr, raw.data(), sizeof(hdr));
     assert(hdr.ptsUs == 12345678ULL);
+    assert(hdr.arrivalUs == 87654321);
     assert(hdr.flags == kVideoFlagKeyFrame);
     assert(hdr.payloadSize == hvcc.size());
 

@@ -31,6 +31,7 @@ public:
     int32_t offsetMs() const;
     void setMuted(bool muted);
     void setDucked(bool ducked);
+    void setLive(bool live);
 
     bool isRunning() const;
     int64_t senderClockOffsetNs();

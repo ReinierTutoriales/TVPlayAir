@@ -160,8 +160,8 @@ class VideoPresentationCoordinator(
         }
         if (isMirrorRequested()) {
             if (!reconfigured) return true
+            // The last picture stays until the first one with the new size.
             state = PresentationState.SWITCHING_TO_MIRROR
-            surfaceController.showMirrorSurface()
             return startOnMirrorSurface()
         }
         return switchToMirror()

@@ -51,6 +51,7 @@
     <string name="settings_name_detail">%1$s. Pulsa para cambiarlo.</string>
     <string name="settings_diagnostics">Estado</string>
     <string name="settings_status">AirPlay</string>
+    <string name="settings_last_mirror">Última duplicación</string>
     <string name="settings_network">Red</string>
     <string name="standby_no_network">Sin conexión</string>
     <string name="standby_help">En tu iPhone, iPad o Mac, toca AirPlay y elige este nombre.</string>

@@ -13,10 +13,11 @@ struct VideoFramePacketHeader {
     uint64_t ptsUs;
     uint32_t flags;
     uint32_t payloadSize;
+    int64_t arrivalUs; // CLOCK_MONOTONIC when the whole picture had arrived.
 };
 
-static_assert(sizeof(VideoFramePacketHeader) == 16,
-              "VideoFramePacketHeader must be exactly 16 bytes");
+static_assert(sizeof(VideoFramePacketHeader) == 24,
+              "VideoFramePacketHeader must be exactly 24 bytes");
 
 inline uint32_t classifyNalByte(uint8_t nalHeader0, bool isHevc) {
     if (isHevc) {

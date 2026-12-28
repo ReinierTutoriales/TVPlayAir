@@ -7,11 +7,11 @@ package com.tvplayair.receiver.video
  */
 class MirrorFrameGate {
     companion object {
-        const val PACKET_HEADER_BYTES = 16
+        const val PACKET_HEADER_BYTES = 24
         const val FLAG_CODEC_CONFIG = 1 shl 0
         const val FLAG_KEY_FRAME = 1 shl 1
-        /** Only later pictures need it. The person must not see it. */
-        const val FLAG_OUTDATED = 1 shl 2
+        /** A newer picture was already waiting, so this one can stay hidden if it is late. */
+        const val FLAG_FOLLOWED = 1 shl 2
     }
 
     private var cachedCodecConfig: ByteArray? = null

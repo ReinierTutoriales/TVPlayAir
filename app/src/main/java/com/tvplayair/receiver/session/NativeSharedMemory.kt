@@ -30,7 +30,8 @@ object NativeSharedMemory {
         isHevc: Boolean,
         isLengthPrefixed: Boolean,
         generationId: Int,
-        extraFlags: Int
+        extraFlags: Int,
+        arrivalUs: Long
     ): Int
     external fun nativeConvertMirrorCodecConfig(
         directBuffer: ByteBuffer,

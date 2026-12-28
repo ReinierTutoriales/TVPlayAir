@@ -31,8 +31,10 @@ internal data class MirrorDisplayProfile(
                 }
                 fun supports(mime: String, width: Int, height: Int): Boolean = decoders.any { decoder ->
                     decoder.supportedTypes.any { it.equals(mime, ignoreCase = true) } && runCatching {
-                        decoder.getCapabilitiesForType(mime).videoCapabilities
-                            ?.areSizeAndRateSupported(width, height, profile.fps.toDouble()) == true
+                        val video = decoder.getCapabilitiesForType(mime).videoCapabilities
+                        // Some TVs declare the size but no rate for it. Every decoder with that size reaches 30.
+                        video?.areSizeAndRateSupported(width, height, profile.fps.toDouble()) == true ||
+                            (profile.fps == 30 && video?.isSizeSupported(width, height) == true)
                     }.getOrDefault(false)
                 }
                 val avcWidth = minOf(profile.width, 1920)

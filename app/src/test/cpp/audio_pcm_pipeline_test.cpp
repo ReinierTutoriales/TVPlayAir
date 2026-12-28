@@ -268,6 +268,29 @@ static void testFillPercentTracking() {
     assert(ring.fillPercent() == 25);
 }
 
+static void testLiveSoundSkipsWhatAnInterruptionDelayed() {
+    constexpr uint32_t reserve = 64;
+    for (const bool live : {false, true}) {
+        const size_t bytes = SharedRingBuffer::requiredBytes(256, 4096);
+        SharedRingBuffer ring;
+        assert(ring.mapFd(makeAudioSharedFd(bytes), bytes, true, 256, 4096));
+        AudioPcmPipeline pipeline(reserve);
+        pipeline.setGenerationId(1);
+        pipeline.setLive(live);
+        // Everything that the network held back arrives together.
+        const uint32_t packets = (reserve + tvplayair::kMaxLiveExcessFrames) / 64 + 1;
+        std::array<int16_t, 64 * kAudioChannels> pcm{};
+        for (uint32_t i = 1; i <= packets; ++i) {
+            pcm.fill(static_cast<int16_t>(i));
+            assert(ring.writePacket(pcm.data(), sizeof(pcm), 1) == RingResult::Ok);
+        }
+        std::array<int16_t, 64 * kAudioChannels> out{};
+        pipeline.render(ring, out.data(), 64);
+        assert(out[0] == (live ? static_cast<int16_t>(packets) : 1));
+        assert(pipeline.underrunCount() == 0);
+    }
+}
+
 int main() {
     static_assert(kAudioBytesPerFrame == 4, "Expected 16-bit stereo PCM");
     testPacketBoundariesAndStreaming();
@@ -278,6 +301,7 @@ int main() {
     testOffsetClampingAndPositiveDelay();
     testNegativeOffsetAdvancesStream();
     testMuteAndDuck();
+    testLiveSoundSkipsWhatAnInterruptionDelayed();
     testFillPercentTracking();
     std::puts("Audio PCM pipeline host tests passed: packet boundaries, underrun silence, stale generation, bounded offset, mute and duck.");
 }

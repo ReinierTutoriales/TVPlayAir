@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 RATE = 44_100
 FRAMES = 352
+SOUND_LEAD = 7_497  # While it mirrors, a phone sends its sound 0.17 s before the moment it belongs to.
 
 
 @dataclass(frozen=True)
@@ -226,10 +227,14 @@ class Music:
                 if self.resends and packet:
                     self.sync.sendto(b"\x80\xd6\0\1" + packet, self.control_target)
 
+    def _tell_time(self, due):
+        """Only mirroring needs the clock of the sound."""
+
     def _send(self):
         due = time.monotonic()
         count = 0
         while self.open:
+            self._tell_time(due)
             packets = self.packets
             if packets:
                 header = struct.pack(">BBHII", 0x80, 96, self.sequence, self.rtp_time, self.ssrc)
@@ -376,6 +381,11 @@ class Screen:
     rate: int
 
 
+def ntp_time(moment=None):
+    """The clock of the phone, for a moment of time.monotonic()."""
+    return time.time() - (0 if moment is None else time.monotonic() - moment) + 2_208_988_800
+
+
 class Mirror:
     """Screen mirroring. The keys of a real iPhone need FairPlay, so these come from the pairing alone."""
 
@@ -394,6 +404,7 @@ class Mirror:
         self.shown = {}  # The time when each picture left the phone.
         self.blocked = 0.0
         self.paused = False
+        self.uneven = False
         self.error = None
         self.sound = None
         self.start_picture()
@@ -469,8 +480,8 @@ class Mirror:
             self.control.close()
             self.data.close()
 
-    def _packet(self, kind, payload, size=b""):
-        now = time.time() + 2_208_988_800
+    def _packet(self, kind, payload, size=b"", taken=None):
+        now = ntp_time(taken)
         header = bytearray(128)
         struct.pack_into("<IBB", header, 0, len(payload), kind, 0)
         struct.pack_into("<II", header, 8, int(now % 1 * 2**32), int(now))
@@ -489,6 +500,7 @@ class Mirror:
 
     def _send(self):
         due = alive = time.monotonic()
+        stall_at = 0.0
         while self.open:
             screen = self.screen
             if screen is None or self.paused or self.next >= len(screen.frames):
@@ -498,13 +510,21 @@ class Mirror:
                     alive = due
                     self._sign_of_life()
                 continue
+            if self.uneven:
+                # A Wi-Fi delivers the pictures in order, with small delays and now and then several at once.
+                now = time.monotonic()
+                wait = random.uniform(0, 0.012)
+                if now >= stall_at:
+                    wait = random.uniform(0.04, 0.09)
+                    stall_at = now + random.uniform(0.2, 0.6)
+                time.sleep(max(0.0, due + wait - now))
             try:
                 with self.lock:
                     if self.screen is not screen:
                         continue
                     began = time.monotonic()
                     self.shown[self.next] = began
-                    self._packet(0, self.cipher.update(screen.frames[self.next]))
+                    self._packet(0, self.cipher.update(screen.frames[self.next]), taken=due)
                     self.blocked = max(self.blocked, time.monotonic() - began)
                     self.next += 1
             except OSError as error:
@@ -521,6 +541,7 @@ class MirrorSound(Music):
 
     def __init__(self, mirror):
         self.mirror = mirror
+        self.told = 0.0
         super().__init__(mirror.phone)
         self.uri = mirror.uri
 
@@ -533,6 +554,15 @@ class MirrorSound(Music):
         }]})["streams"][0]
         self.audio_target = self.phone.open_udp(reply["dataPort"])
         self.control_target = self.phone.open_udp(reply["controlPort"])
+
+    def _tell_time(self, due):
+        """Each second the phone says which part of the sound belongs to this moment. It sends the sound earlier."""
+        if due < self.told + 1:
+            return
+        self.told = due
+        now = ntp_time(due)
+        self.sync.sendto(struct.pack(">BBHIIII", 0x90, 0xD4, 7, (self.rtp_time - SOUND_LEAD) % 2**32, int(now),
+                                     int(now % 1 * 2**32), self.rtp_time), self.control_target)
 
     def tone(self, hz):
         self.packets = self.phone.tone(hz)
