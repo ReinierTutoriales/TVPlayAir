@@ -62,7 +62,7 @@ Follow `docs/DEPENDENCY_UPDATE_POLICY.md`; the historical pins below describe a 
 ## Historical deterministic build pins
 
 - minSdk 29; compileSdk 36; targetSdk 35.
-- NDK 30.0.16248370; CMake 4.1.2.
+- NDK 30.0.16248370; CMake 4.4.5.
 - Oboe 1.11.2; Compose BOM 2026.12.00.
 - No floating versions; adopt newer compile SDK when officially required and compatible. Resolve and inspect the complete dependency graph; use Gradle dependencyInsight for unexpected Compose/AndroidX artifacts.
 - Change pins only with explicit compatibility evidence and CI proof. Do not upgrade compileSdk as a workaround for a dependency mismatch.

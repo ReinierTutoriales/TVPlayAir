@@ -100,7 +100,7 @@ El sistema separa estrictamente la red/protocolo del renderizado y la UI mediant
 
 ## 5. Estructura del Repositorio y Entorno
 
-- Requisitos de compilación: `minSdk = 29`, `targetSdk = 35`, `compileSdk = 37.1`, Kotlin DSL, NDK 30.0.16248370, CMake 4.1.2, `buildFeatures { compose = true; prefab = true }`, `aidl = true`.
+- Requisitos de compilación: `minSdk = 29`, `targetSdk = 35`, `compileSdk = 37.2`, Kotlin DSL, NDK 30.0.16248370, CMake 4.4.5, `buildFeatures { compose = true; prefab = true }`, `aidl = true`.
 - Librerías NDK obligatorias: `android` (para `ASharedMemory_create`), `log`, `oboe::oboe`.
 
 ```
