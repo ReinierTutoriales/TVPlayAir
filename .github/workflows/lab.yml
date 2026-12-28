@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 26, 28]
+        api: [24, 25, 26, 28]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -108,12 +108,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rhythm]
-        apk: [old, new]
-        round: [1, 2, 3]
-        include:
-          - {part: changes, apk: new, round: 1}
-          - {part: changes, apk: new, round: 2}
+        api: [24, 26, 28]
+        part: [picture]
+        apk: [new]
+        round: [1]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -137,7 +135,7 @@ jobs:
           sudo apt-get update > /dev/null
           sudo apt-get install -y ffmpeg python3-numpy python3-cryptography > /dev/null
           sudo chmod 666 /dev/kvm
-          image="system-images;android-34;android-tv;x86"
+          image="system-images;android-${{ matrix.api }};android-tv;x86"
           sdkmanager --install "platform-tools" "emulator" "$image" > /dev/null
           echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p
           # The emulator only trusts an adb key that exists before it boots.
@@ -158,7 +156,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: screen-mirroring-log-${{ matrix.part }}-${{ matrix.apk }}-${{ matrix.round }}
+          name: screen-mirroring-log-${{ matrix.part }}-${{ matrix.apk }}-${{ matrix.round }}-${{ matrix.api }}
           path: |
             out/logcat.txt
             out/*.png
