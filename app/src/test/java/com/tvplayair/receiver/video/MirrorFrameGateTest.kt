@@ -204,4 +204,30 @@ class MirrorFrameGateTest {
         watchdog.onOutputReleased()
         assertTrue(watchdog.renderStalled())
     }
+
+    @Test
+    fun returningScreenGetsItsOwnDeadlineAfterRecoveryWhileHidden() {
+        var now = 100L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.beginRecovery()
+        now += 6_000
+        watchdog.awaitFirstFrame()
+        assertFalse(watchdog.recoveryExpired())
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun delayedReportFromOldScreenCannotConfirmTheNewScreen() {
+        var now = 100L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.hideScreen()
+        assertFalse(watchdog.onFrameRendered(100))
+        watchdog.awaitFirstFrame(200)
+        assertFalse(watchdog.onFrameRendered(199))
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+        assertTrue(watchdog.onFrameRendered(200))
+        assertFalse(watchdog.recoveryExpired())
+    }
 }

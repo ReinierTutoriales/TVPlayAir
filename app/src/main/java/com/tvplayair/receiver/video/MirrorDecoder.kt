@@ -252,8 +252,9 @@ class MirrorDecoder(
                     instance.configure(attemptFormat, surface, null, 0)
                     run.firstFrame = true
                     instance.setOnFrameRenderedListener({ activeCodec, ptsUs, shownNs ->
-                        if (isVisibleRun(run) && codec === activeCodec) {
-                            watchdog.onFrameRendered()
+                        if (isVisibleRun(run) && !run.hidden && codec === activeCodec &&
+                            watchdog.onFrameRendered(shownNs)
+                        ) {
                             run.stats.onShown(ptsUs, shownNs)?.let { report ->
                                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                     "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
@@ -359,12 +360,17 @@ class MirrorDecoder(
                 .also { run.placeholder = it }).second
             run.surface = surface
             run.withoutScreen = change.surface == null
-            val current = activeCodec ?: return
+            if (run.withoutScreen) outputWatchdog.hideScreen()
+            val current = activeCodec
+            if (current == null) {
+                if (!run.withoutScreen) outputWatchdog.awaitFirstFrame(System.nanoTime())
+                return
+            }
             try {
                 current.setOutputSurface(surface)
                 if (run.withoutScreen) return
                 run.firstFrame = true
-                outputWatchdog.awaitFirstFrame()
+                outputWatchdog.awaitFirstFrame(System.nanoTime())
                 val held = run.heldOutput
                 run.heldOutput = -1
                 if (held >= 0) {
@@ -674,6 +680,7 @@ internal class MirrorOutputWatchdog(
         const val RECOVERY_TIMEOUT_MS = 5_000L
     }
 
+    private var visibleSinceNs: Long? = Long.MIN_VALUE
     private var queuedFrames = 0
     private var waitingSinceMs = 0L
     private var firstFrameDeadlineMs: Long? = null
@@ -706,12 +713,19 @@ internal class MirrorOutputWatchdog(
     }
 
     @Synchronized
-    fun awaitFirstFrame() {
+    fun hideScreen() {
+        visibleSinceNs = null
+    }
+
+    @Synchronized
+    fun awaitFirstFrame(sinceNs: Long = Long.MIN_VALUE) {
+        visibleSinceNs = sinceNs
+        recoveryStartedMs = null
         // Frames queued for a placeholder surface cannot confirm the visible surface.
         queuedFrames = 0
         hasRendered = false
         lastOutputMs = null
-        firstFrameDeadlineMs = elapsedMs() + RECOVERY_TIMEOUT_MS
+        firstFrameDeadlineMs = if (retryAtMs == null) elapsedMs() + RECOVERY_TIMEOUT_MS else null
     }
 
     @Synchronized
@@ -727,12 +741,15 @@ internal class MirrorOutputWatchdog(
     }
 
     @Synchronized
-    fun onFrameRendered() {
+    fun onFrameRendered(shownNs: Long = Long.MAX_VALUE): Boolean {
+        // MediaCodec may deliver reports for the previous surface in a later batch.
+        if (shownNs < (visibleSinceNs ?: return false)) return false
         // Android may batch or omit individual callbacks. One callback proves progress.
         queuedFrames = 0
         hasRendered = true
         firstFrameDeadlineMs = null
         recoveryStartedMs = null
+        return true
     }
 
     @Synchronized
