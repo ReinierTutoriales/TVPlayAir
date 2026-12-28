@@ -15,7 +15,10 @@ internal data class MirrorReport(
     /** The longest time that a picture stayed longer than it did on the phone. */
     val pauseMs: Int,
     /** Positive when the picture is behind the sound. Null without sound. */
-    val behindSoundMs: Int?
+    val behindSoundMs: Int?,
+    /** Pictures that the TV sent to the screen. A busy Android does not report all of them as shown. */
+    val sent: Int,
+    val sentBehindSoundMs: Int?
 ) {
     fun summary(video: MirrorVideoConfig, codec: String): String {
         val format = if (video.mimeType.endsWith("hevc")) "HEVC" else "H.264"
@@ -36,11 +39,17 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     private var lastShownNs = 0L
     private val errorsMs = ArrayList<Long>()
     private val offsetsNs = ArrayList<Long>()
+    private val sentOffsetsNs = ArrayList<Long>()
 
     @Synchronized
     fun onReceived(size: Int) {
         received++
         bytes += size
+    }
+
+    @Synchronized
+    fun onSent(ptsUs: Long, showAtNs: Long) {
+        sentOffsetsNs += showAtNs - ptsUs * 1_000L
     }
 
     /** Returns a report every [PERIOD_NS]. */
@@ -55,6 +64,8 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         val periodNs = shownNs - startedNs
         if (periodNs < PERIOD_NS) return null
         val sound = audioClockOffsetNs()
+        fun behindSoundMs(offsets: List<Long>): Int? = if (sound == Long.MIN_VALUE || offsets.isEmpty()) null
+            else ((offsets.sorted()[offsets.size / 2] - sound) / 1_000_000L).toInt()
         val report = MirrorReport(
             received = received,
             periodNs = periodNs,
@@ -63,8 +74,9 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
             megabits = bytes * 8_000.0 / periodNs,
             jitterMs = errorsMs.map { abs(it) }.sorted().let { it.getOrNull(it.size * 95 / 100) ?: 0L }.toInt(),
             pauseMs = (errorsMs.maxOrNull() ?: 0L).coerceAtLeast(0L).toInt(),
-            behindSoundMs = if (sound == Long.MIN_VALUE) null
-            else ((offsetsNs.sorted()[offsetsNs.size / 2] - sound) / 1_000_000L).toInt()
+            behindSoundMs = behindSoundMs(offsetsNs),
+            sent = sentOffsetsNs.size,
+            sentBehindSoundMs = behindSoundMs(sentOffsetsNs)
         )
         startWindow(shownNs)
         return report
@@ -83,6 +95,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         bytes = 0L
         errorsMs.clear()
         offsetsNs.clear()
+        sentOffsetsNs.clear()
     }
 
     private companion object {

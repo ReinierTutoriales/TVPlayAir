@@ -261,6 +261,7 @@ class MirrorDecoder(
                                     "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
                                         "shown=${report.shown} fps=${report.fps} mbps=${"%.1f".format(Locale.ROOT, report.megabits)} " +
                                         "jitterMs=${report.jitterMs} pauseMs=${report.pauseMs} behindSoundMs=${report.behindSoundMs} " +
+                                        "sent=${report.sent} sentBehindSoundMs=${report.sentBehindSoundMs} " +
                                         "decodingMs=${run.decodingNs / 1_000_000L}")
                                 onReport(report.summary(cfg, codecName))
                             }
@@ -609,6 +610,7 @@ class MirrorDecoder(
         val source = run.stream.video
         // When several pictures are ready, showing each one would only add delay.
         var newest = -1
+        var newestPtsUs = 0L
         fun finish(index: Int, show: Boolean) {
             if (index < 0) return
             activeCodec.releaseOutputBuffer(index, show)
@@ -646,9 +648,11 @@ class MirrorDecoder(
                 } else if (renderTime == null || run.withoutScreen) {
                     run.lastPictureNs = nowNs
                     newest = outIndex
+                    newestPtsUs = bufferInfo.presentationTimeUs
                 } else {
                     run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
+                    run.stats.onSent(bufferInfo.presentationTimeUs, renderTime)
                     outputWatchdog.onOutputReleased()
                     confirmWithoutReport(run, activeCodec, outputWatchdog)
                 }
@@ -677,8 +681,10 @@ class MirrorDecoder(
                 break
             }
         }
-        if (!run.withoutScreen) finish(newest, show = true)
-        else if (newest >= 0) {
+        if (!run.withoutScreen) {
+            if (newest >= 0) run.stats.onSent(newestPtsUs, System.nanoTime())
+            finish(newest, show = true)
+        } else if (newest >= 0) {
             finish(run.heldOutput, show = false)
             run.heldOutput = newest
         }

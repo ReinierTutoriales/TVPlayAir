@@ -37,6 +37,18 @@ class MirrorStatsTest {
     }
 
     @Test
+    fun picturesThatAndroidDoesNotReportStillCountAsSent() {
+        val stats = MirrorStats { 40_000_000L }
+        for (index in 0..300) stats.onSent(1_000_000L + index * 16_667L, 1_090_000_000L + index * 16_667_000L)
+        stats.onShown(1_000_000, 1_300_000_000)
+        val report = requireNotNull(stats.onShown(6_000_000, 6_300_000_000))
+        assertEquals(2, report.shown)
+        assertEquals(260, report.behindSoundMs)
+        assertEquals(301, report.sent)
+        assertEquals(50, report.sentBehindSoundMs)
+    }
+
+    @Test
     fun hiddenTimeAndEarlierPicturesStayOutOfTheNextReport() {
         val stats = MirrorStats { Long.MIN_VALUE }
         stats.onReceived(100)

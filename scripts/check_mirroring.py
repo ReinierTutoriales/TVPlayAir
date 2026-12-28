@@ -396,12 +396,11 @@ def main():
             # The first reports include the start of the sound.
             last = paces.get(part, [])[2:]
             if "60" in part:
-                # A busy emulator loses most reports of Android about shown pictures, although the screenshots show
-                # them. A few pictures say little, so each report counts as much as the pictures behind it.
-                timed = [(int(pace["shown"]), int(pace.get("behindSoundMs", 999))) for pace in last]
-                pictures = sum(shown for shown, _ in timed)
-                good = len(last) >= 2 and pictures > 0 and \
-                    sum(shown * abs(behind) for shown, behind in timed) / pictures <= 100
+                # A busy emulator loses most of Android's reports about shown pictures, so its reports come late and
+                # describe only a few. This judges when the TV sent each picture. The screenshots prove that they show.
+                last = paces.get(part, [])[1:]
+                good = sum(int(pace["sent"]) for pace in last) >= 200 and all(
+                    abs(int(pace.get("sentBehindSoundMs", 999))) <= 100 for pace in last)
             else:
                 last = last[-2:]
                 good = len(last) == 2 and all(
