@@ -92,7 +92,21 @@ internal class RaopRtspServer(
     ) { runnable ->
         Thread(runnable, "TVPlayAir-RtspClient").apply { isDaemon = true }
     }
-    private val audioReceiver = RaopAudioRtpReceiver(onPcm = onPcm)
+    private val audioReceiver = RaopAudioRtpReceiver(
+        onPcm = onPcm,
+        onSoundStopped = { source, quietMs -> updateNowPlaying { onSoundStopped(source, quietMs) } },
+        onSoundReturned = { source, lostMs -> updateNowPlaying { onSoundReturned(source, lostMs) } }
+    )
+
+    /** The audio thread must not wait for [nowPlaying], whose owner can be waiting for that thread to end. */
+    private fun updateNowPlaying(update: RaopNowPlayingSession.() -> Unit) {
+        try {
+            artworkExecutor.execute { nowPlaying.update() }
+        } catch (_: RejectedExecutionException) {
+            Log.i(TAG, "Playback state ignored while the receiver stops")
+        }
+    }
+
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private val controlSockets = java.util.concurrent.ConcurrentHashMap<AirPlayConnectionCrypto, Socket>()
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->

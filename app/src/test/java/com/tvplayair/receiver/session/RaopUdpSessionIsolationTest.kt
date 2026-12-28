@@ -203,6 +203,48 @@ class RaopUdpSessionIsolationTest {
     }
 
     @Test
+    fun `sound that stops is noticed once and tells a pause from a lost network`() {
+        var now = 0L
+        val changes = mutableListOf<String>()
+        val receiver = RaopAudioRtpReceiver(
+            payloadObserver = { _, _ -> },
+            nowMs = { now },
+            onSoundStopped = { _, quietMs -> changes += "quiet $quietMs" },
+            onSoundReturned = { _, lostMs -> changes += "sound $lostMs" }
+        )
+        try {
+            val iphone = InetAddress.getByName("192.168.1.50")
+            assertTrue(receiver.start(iphone, remoteControlPort = 55002, owner = Any(), generation = 1))
+            val transport = receiver.currentTransportForTest()!!
+            fun receive(seq: Int, rtpTime: Long) {
+                val packet = buildRtpAudioPacket(seq, rtpTime, 0x3333_4444L, byteArrayOf(1))
+                receiver.ingestAudioDatagram(transport, packet, packet.size, iphone)
+            }
+            now = 9_000L
+            receiver.noticeQuiet(transport)
+            receive(65535, 352L)
+            now = 10_000L
+            receiver.noticeQuiet(transport)
+            assertEquals(emptyList<String>(), changes)
+
+            now = 10_500L
+            receiver.noticeQuiet(transport)
+            receiver.noticeQuiet(transport)
+            // The clock of the phone runs during a pause, but its packets keep their numbers.
+            receive(0, 352L + 441_000L)
+            receive(1, 352L + 441_352L)
+            assertEquals(listOf("quiet 1500", "sound 0"), changes)
+
+            now = 12_600L
+            receiver.noticeQuiet(transport)
+            receive(251, 352L + 441_352L + 88_200L)
+            assertEquals(listOf("quiet 2100", "sound 2000"), changes.drop(2))
+        } finally {
+            receiver.stop()
+        }
+    }
+
+    @Test
     fun `case 3 - reused SSRC confirms on consecutive sequence across 65535 to 0 wrap`() {
         var currentGen = 1
         val decoded = mutableListOf<Pair<ByteArray, Int>>()

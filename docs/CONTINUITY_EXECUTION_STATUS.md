@@ -437,3 +437,19 @@ No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCU
 **Límite conocido, sin corregir:** sin identificador, si la segunda respuesta a la recarga repetida llega cuando ya ha empezado otra recarga, esa otra recibe la lista anterior (1, 2, 2 en vez de 1, 2, 3). Con identificador no ocurre. `FcupRequestsTest` fija ambos casos. No se añaden más reglas hasta saber con la puerta 43 si el iPhone contesta sin identificador.
 
 El olvido de Android se midió en el emulador con `check_many_ipv6.sh`: 3 de 12 cortes de Wi-Fi. En uno de ellos el registro del sistema y los paquetes muestran que `_raop` no llegó a anunciarse. El emulador pasa a su red móvil durante el corte, así que equivale a una TV con otra red de respaldo, no a una que solo tiene Wi-Fi.
+
+## Contraste con métodos de uso extendido (2026-12-28)
+
+Cinco situaciones que otros ya resolvían y aquí fallaban. Cada solución se revisó antes de adaptarla. Validación en el TV: puertas 46 a 49 **pendientes**.
+
+| Situación | Antes | Ahora | Diferencia con la solución habitual |
+|---|---|---|---|
+| Una app pausa la música sin enviar `FLUSH` | La TV mostraba «reproduciendo» y la barra avanzaba | Pausa a los 1,5 s sin sonido, en la posición del último sonido | No hay un temporizador en reposo. El número de paquete distingue una pausa de una red caída, y en ese caso la barra recupera lo perdido |
+| Idioma del audio elegido en el móvil | La TV ponía el suyo | Se respeta el que la lista marca como elegido | Solo en listas que sirve el móvil. En los demás vídeos sigue mandando el idioma de la TV |
+| Android deja de anunciar el servicio al cabo de horas | La TV desaparecía de la lista hasta reiniciar la app | Se comprueba cada 15 min. Si falta dos veces, la app se anuncia por sí misma | No se vuelve a registrar una y otra vez, ni se toca en equipos que nunca se ven a sí mismos |
+| Vídeos web en Android 7 | Fallaban los sitios con certificados que ese Android no conoce | La app incluye esos dos certificados raíz | Solo en Android 7. No se aceptan certificados sin comprobar |
+| Decodificador que baja el ritmo para ahorrar durante la duplicación | Podía retrasarse con 60 imágenes/s | Se le pide 120 o 60 imágenes/s | Solo si declara esa velocidad para ese tamaño, y sin pedirla si la rechaza |
+
+`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. Las otras tres no se han reproducido: el emulador no olvida el servicio al cabo de horas ni baja el ritmo del decodificador.
+
+También se retiraron dos órdenes de volumen que nadie enviaba y la preferencia de idioma de unos subtítulos que la TV no muestra.

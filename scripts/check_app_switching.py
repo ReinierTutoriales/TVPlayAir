@@ -453,6 +453,18 @@ def main():
         check.step("the locked phone is silent", lambda: None, "B", "silence", hold=options.idle)
         check.step("music B continues", lambda: session["music"].resume(music_b, 8), "B", "B")
 
+        def expect_button(name, label):
+            check.expect(name, f'"{label}"' in screen_text())
+
+        # Some apps pause without a word: only their sound stops.
+        expect_button("the TV offers to pause the music", "Pausar")
+        sound = session["music"].packets
+        check.step("music B stops without saying so", lambda: setattr(session["music"], "packets", None), "B", "silence",
+                   hold=5)
+        expect_button("the TV shows the pause", "Reproducir")
+        check.step("music B returns without saying so", lambda: setattr(session["music"], "packets", sound), "B", "B")
+        expect_button("the TV shows that the music plays", "Pausar")
+
         check.step("video V starts again", video(video_v), "V", "V", within=6)
         session["video"].locked = True
         before = session["video"].position()

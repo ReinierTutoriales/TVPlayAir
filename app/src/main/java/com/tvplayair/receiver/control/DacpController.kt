@@ -25,8 +25,6 @@ enum class DacpCommand(val wirePath: String) {
     PLAY_PAUSE("playpause"),
     NEXT("nextitem"),
     PREVIOUS("previtem"),
-    VOLUME_UP("volumeup"),
-    VOLUME_DOWN("volumedown"),
     STOP("stop"),
     BEGIN_FF("beginff"),
     BEGIN_REW("beginrew"),

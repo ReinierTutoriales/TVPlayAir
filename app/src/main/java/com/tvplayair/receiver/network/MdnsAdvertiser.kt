@@ -122,6 +122,7 @@ class MdnsAdvertiser(
         private val retryDelaysMs = longArrayOf(500, 1_500, 4_000)
         private const val SLOW_RETRY_MS = 30_000L
         private const val VERIFY_TIMEOUT_MS = 10_000L
+        private const val CHECK_INTERVAL_MS = 15 * 60_000L
         // Android needs about 1 s to check that nobody else on the network has the name.
         private const val REGISTER_TIMEOUT_MS = 5_000L
         // Each address adds about 110 bytes to an answer that Android limits to 1500.
@@ -156,6 +157,8 @@ class MdnsAdvertiser(
     private var link: LinkProperties? = null
     private var responder: MdnsResponder? = null
     private var responderAddress: Inet4Address? = null
+    // Android stopped announcing on this network although it did before.
+    private var systemMdnsFailed = false
 
     @Synchronized
     fun start(config: AirPlayAdvertiseConfig) {
@@ -223,7 +226,9 @@ class MdnsAdvertiser(
 
     private fun needsResponder(properties: LinkProperties?): Boolean =
         properties?.interfaceName != null && ipv4Address(properties) != null &&
-            overflowsSystemMdns(Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address })
+            (systemMdnsFailed || overflowsSystemMdns(
+                Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address }
+            ))
 
     private fun startResponder(config: AirPlayAdvertiseConfig) {
         val properties = link?.takeIf(::needsResponder) ?: return
@@ -252,6 +257,7 @@ class MdnsAdvertiser(
         if (networkCallback != null) return
         activeNetwork = cm.activeNetwork
         link = null
+        systemMdnsFailed = false
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 synchronized(this@MdnsAdvertiser) {
@@ -261,6 +267,7 @@ class MdnsAdvertiser(
                     if (activeNetwork == network) return
                     activeNetwork = network
                     link = null
+                    systemMdnsFailed = false
                     // Android announces a pending service on each network that appears. Removing it while
                     // it does can make Android forget the service that replaces it.
                     if (responder == null && advertisements.isNotEmpty() &&
@@ -349,7 +356,9 @@ class MdnsAdvertiser(
         private var listener: NsdManager.RegistrationListener? = null
         private var failures = 0
         private var verification: NsdManager.DiscoveryListener? = null
+        private var registeredName: String? = null
         private var announcedAgain = false
+        private var wasSeen = false
         private var registerTimeoutMs = REGISTER_TIMEOUT_MS
 
         /** Android has the service and has not said yet whether it is on the network. */
@@ -364,6 +373,13 @@ class MdnsAdvertiser(
         private val verifyTimeout = Runnable {
             synchronized(this@MdnsAdvertiser) {
                 if (advertisements[serviceType] === this && verification != null) onNotSeen()
+            }
+        }
+
+        /** Android can forget a service hours later without saying so. */
+        private val periodicCheck = Runnable {
+            synchronized(this@MdnsAdvertiser) {
+                if (advertisements[serviceType] === this && responder == null && !isPending) verify(registeredName)
             }
         }
 
@@ -450,8 +466,9 @@ class MdnsAdvertiser(
         }
 
         /** Android can report a registration that never reaches the network, so look for it there. */
-        private fun verify(registeredName: String?) {
+        private fun verify(name: String?) {
             stopVerification()
+            registeredName = name
             val search = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(type: String) = Unit
                 override fun onDiscoveryStopped(type: String) = Unit
@@ -469,9 +486,12 @@ class MdnsAdvertiser(
 
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                     synchronized(this@MdnsAdvertiser) {
-                        if (verification !== this || !isSameInstance(serviceInfo.serviceName, registeredName)) return
+                        if (verification !== this || !isSameInstance(serviceInfo.serviceName, name)) return
                         Log.i(TAG, "Confirmed $serviceType on the network")
                         stopVerification()
+                        wasSeen = true
+                        announcedAgain = false
+                        handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                     }
                 }
             }
@@ -486,10 +506,18 @@ class MdnsAdvertiser(
 
         /**
          * Announces once more. Some devices never see their own services, so a second miss keeps
-         * the registration: removing it again could hide a receiver that phones do see.
+         * the registration: removing it again could hide a receiver that phones do see. A device that
+         * did see them has a system that no longer announces, so the app does it instead.
          */
         private fun onNotSeen() {
             stopVerification()
+            if (announcedAgain && wasSeen && responder == null && !systemMdnsFailed) {
+                systemMdnsFailed = true
+                if (link?.let(::needsResponder) == true) {
+                    reregister("the system stopped announcing")
+                    return
+                }
+            }
             if (announcedAgain) {
                 Log.w(TAG, "$serviceType is registered, but this device does not see it")
                 return
@@ -503,6 +531,7 @@ class MdnsAdvertiser(
 
         private fun stopVerification() {
             handler.removeCallbacks(verifyTimeout)
+            handler.removeCallbacks(periodicCheck)
             val search = verification ?: return
             verification = null
             runCatching { manager.stopServiceDiscovery(search) }

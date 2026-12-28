@@ -53,6 +53,7 @@ class MirrorDecoder(
         private const val RESTART_INTERVAL_MS = 5_000L
         private const val MIN_INPUT_BYTES = 1024 * 1024
         private const val SURFACE_CHANGE_MS = 300L
+        private val OPERATING_RATES = intArrayOf(120, 60)
 
         // A recreated Activity shares the same decoder slot and ring consumer.
         private val decoderExecutor = Executors.newSingleThreadExecutor { task ->
@@ -232,7 +233,15 @@ class MirrorDecoder(
                         .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
                 }.getOrDefault(false)
 
-            fun tryStart(lowLatency: Boolean): MediaCodec? {
+            // Some TVs slow the decoder down to save power, and a phone that sends 60 pictures/s then falls behind.
+            val operatingRate = OPERATING_RATES.firstOrNull { rate ->
+                runCatching {
+                    candidate.getCapabilitiesForType(cfg.mimeType).videoCapabilities
+                        ?.areSizeAndRateSupported(cfg.width, cfg.height, rate.toDouble()) == true
+                }.getOrDefault(false)
+            }
+
+            fun tryStart(lowLatency: Boolean, rate: Int?): MediaCodec? {
                 val instance = runCatching { MediaCodec.createByCodecName(codecName) }
                     .onFailure { logCodecFailure(generation, "create_candidate", it) }.getOrNull()
                     ?: return null
@@ -247,6 +256,7 @@ class MirrorDecoder(
                     (cfg.width * cfg.height * 3 / 4).coerceIn(MIN_INPUT_BYTES, NativeSharedMemory.MAX_VIDEO_PACKET_BYTES)
                 )
                 if (lowLatency) attemptFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                if (rate != null) attemptFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, rate)
                 return runCatching {
                     instance.configure(attemptFormat, surface, null, 0)
                     run.firstFrame = true
@@ -270,7 +280,7 @@ class MirrorDecoder(
                     instance.start()
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                         "route=mirror_decoder generation=$generation event=codec_started codec=$codecName " +
-                            "size=${cfg.width}x${cfg.height} lowLatency=$lowLatency")
+                            "size=${cfg.width}x${cfg.height} lowLatency=$lowLatency operatingRate=${rate ?: "-"}")
                     instance
                 }.onFailure {
                     logCodecFailure(generation, if (lowLatency) "start_low_latency" else "start_basic", it)
@@ -278,13 +288,12 @@ class MirrorDecoder(
                 }.getOrNull()
             }
 
-            if (lowLatencySupported) {
-                tryStart(true)?.let { return it }
+            // A decoder can reject what it declares, so each attempt asks for less.
+            val attempts = listOf(lowLatencySupported to operatingRate, lowLatencySupported to null, false to null)
+            for ((lowLatency, rate) in attempts.distinct()) {
                 if (!surface.isValid || !run.running.get()) return null
-                Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                    "route=mirror_decoder generation=$generation event=retry_basic codec=$codecName")
+                tryStart(lowLatency, rate)?.let { return it }
             }
-            tryStart(false)?.let { return it }
         }
         Log.w(PLAYBACK_DIAGNOSTICS_TAG,
             "route=mirror_decoder generation=$generation event=all_candidates_failed " +
