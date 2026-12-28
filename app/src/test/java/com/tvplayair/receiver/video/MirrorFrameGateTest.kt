@@ -170,4 +170,38 @@ class MirrorFrameGateTest {
         gate.clearAll()
         assertNull(gate.getCachedCodecConfig())
     }
+
+    @Test
+    fun discardedOutputDoesNotConfirmTheFirstPictureOrRecovery() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.awaitFirstFrame()
+        repeat(20) {
+            watchdog.onFrameQueued()
+            watchdog.onOutputReleased(show = false)
+            now += 100
+        }
+        assertTrue(watchdog.renderStalled())
+        watchdog.beginRecovery()
+        watchdog.onOutputReleased(show = false)
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+        watchdog.onFrameRendered()
+        assertFalse(watchdog.recoveryExpired())
+    }
+
+    @Test
+    fun returningToTheScreenRequiresFreshRenderConfirmation() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog(allowLegacyOutputProgress = true) { now }
+        watchdog.onFrameRendered()
+        repeat(16) { watchdog.onFrameQueued() }
+        now += 10_000
+        watchdog.awaitFirstFrame()
+        assertFalse(watchdog.renderStalled())
+        repeat(8) { watchdog.onFrameQueued() }
+        now += 2_000
+        watchdog.onOutputReleased()
+        assertTrue(watchdog.renderStalled())
+    }
 }

@@ -388,7 +388,7 @@ class MirrorDecoder(
                     change.done.countDown()
                 }
             }
-            if (outputWatchdog.recoveryExpired()) {
+            if (!run.withoutScreen && outputWatchdog.recoveryExpired()) {
                 Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=recovery_timeout")
                 activeCodec?.let { releaseCodec(it) }
@@ -408,7 +408,9 @@ class MirrorDecoder(
             activeCodec?.let { current ->
                 try {
                     drainOutputBuffers(run, current, bufferInfo, frameClock, outputWatchdog, inDecoder)
-                    if (run.running.get() && outputWatchdog.renderStalled()) recover(current, "render_stall")
+                    if (run.running.get() && !run.withoutScreen && outputWatchdog.renderStalled()) {
+                        recover(current, "render_stall")
+                    }
                 } catch (error: IllegalStateException) {
                     recover(current, "output", error)
                 }
@@ -574,8 +576,7 @@ class MirrorDecoder(
         fun finish(index: Int, show: Boolean) {
             if (index < 0) return
             activeCodec.releaseOutputBuffer(index, show)
-            // A picture that is left out on purpose also proves that the decoder works.
-            if (show) outputWatchdog.onOutputReleased() else outputWatchdog.onFrameRendered()
+            outputWatchdog.onOutputReleased(show)
         }
         while (run.running.get()) {
             val outIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 0L)
@@ -706,6 +707,10 @@ internal class MirrorOutputWatchdog(
 
     @Synchronized
     fun awaitFirstFrame() {
+        // Frames queued for a placeholder surface cannot confirm the visible surface.
+        queuedFrames = 0
+        hasRendered = false
+        lastOutputMs = null
         firstFrameDeadlineMs = elapsedMs() + RECOVERY_TIMEOUT_MS
     }
 
@@ -716,8 +721,9 @@ internal class MirrorOutputWatchdog(
     }
 
     @Synchronized
-    fun onOutputReleased() {
-        lastOutputMs = elapsedMs()
+    fun onOutputReleased(show: Boolean = true) {
+        // Discarding a stale buffer cannot confirm that a picture reached the screen.
+        if (show) lastOutputMs = elapsedMs()
     }
 
     @Synchronized
