@@ -12,6 +12,7 @@ import http.server
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -93,21 +94,27 @@ class MirrorTv(Tv):
         super().__init__(*arguments)
 
     def _watch(self):
+        # Android 7 loses bytes of a screenshot that goes straight to adb.
+        by_file = int(shell("getprop ro.build.version.sdk")) < 26
         while self.recording:
-            capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL)
-            head = capture.stdout.read(16)
-            # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
-            at = time.monotonic()
-            raw = head + capture.stdout.read()
-            capture.wait()
+            if by_file:
+                shell("screencap /data/local/tmp/tv.raw")
+                at = time.monotonic()
+                with tempfile.NamedTemporaryFile() as copy:
+                    adb("pull", "/data/local/tmp/tv.raw", copy.name)
+                    raw = Path(copy.name).read_bytes()
+            else:
+                capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL)
+                head = capture.stdout.read(16)
+                # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
+                at = time.monotonic()
+                raw = head + capture.stdout.read()
+                capture.wait()
             self.copies.append(time.monotonic() - at)
             if len(raw) < 16:
                 continue
             width, height = np.frombuffer(raw, "<u4", 2)
-            # Android 7 sometimes ends a screenshot early.
-            if len(raw) < 12 + int(width) * int(height) * 4:
-                continue
             frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
             frame = frame.reshape(height, width, 4)
             name, number = self._mirror(frame[:, :, :3])

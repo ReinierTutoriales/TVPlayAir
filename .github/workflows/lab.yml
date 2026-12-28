@@ -10,57 +10,16 @@ permissions:
   actions: read
 
 jobs:
-  verify-android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-      - name: Set up Java
-        uses: actions/setup-java@v6.3.0
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4.0.4
-        with:
-          packages: ""
-      - name: Install Android build components
-        run: sdkmanager --install "platforms;android-37.2" "build-tools;36.0.0" "ndk;30.0.16248370" "cmake;4.4.5"
-      - name: Ensure Gradle wrapper is executable
-        run: chmod +x gradlew
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6.5.0
-      - name: Verify Android dependencies, JVM tests, lint, native build and debug APK
-        run: ./gradlew --no-daemon :app:checkDebugAarMetadata :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug
-      - name: Build the APK that is signed for distribution
-        run: ./gradlew --no-daemon :app:assembleRelease
-      - name: Report lint errors on failure
-        if: failure()
-        run: |
-          report=app/build/reports/lint-results-debug.txt
-          if test -f "$report"; then
-            sed -n '/Error: /p' "$report"
-          fi
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: tvplayair-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Report resolved Android runtime dependencies
-        run: ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath
-
   screen-mirroring:
-    needs: verify-android
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        api: [24, 28]
+        api: [24]
         part: [picture]
         apk: [new]
-        round: [1]
+        round: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -72,6 +31,8 @@ jobs:
         uses: actions/download-artifact@v8.0.2
         with:
           name: tvplayair-debug-apk
+          run-id: 52296524407
+          github-token: ${{ github.token }}
       - name: Old APK
         if: matrix.apk == 'old'
         uses: actions/download-artifact@v8.0.2

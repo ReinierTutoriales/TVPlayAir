@@ -49,6 +49,23 @@ class MirrorFrameGateTest {
     }
 
     @Test
+    fun aLongReplayDoesNotUseUpTheTimeOfTheRecovery() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.onReplayed()
+        now = 9_000
+        assertFalse(watchdog.recoveryExpired())
+        watchdog.beginRecovery()
+        repeat(10) {
+            now += 1_000
+            watchdog.onReplayed()
+            assertFalse(watchdog.recoveryExpired())
+        }
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+    }
+
+    @Test
     fun timedOutDecoderCanResumeOnALaterKeyFrameWithABoundedRetry() {
         var now = 0L
         val watchdog = MirrorOutputWatchdog { now }

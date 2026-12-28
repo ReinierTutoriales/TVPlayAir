@@ -71,6 +71,8 @@ class MirrorDecoder(
         val stats = MirrorStats(audioClockOffsetNs)
         var hidden = false // Main-thread confined.
         @Volatile var firstFrame = true
+        // Android 8 and 9 can stop reporting the shown pictures after the decoder changed its surface.
+        @Volatile var reportsLost = false
 
         // Decoder-thread confined. Without a screen, the newest picture waits in [heldOutput].
         var placeholder: Pair<SurfaceTexture, Surface>? = null
@@ -251,10 +253,12 @@ class MirrorDecoder(
                 return runCatching {
                     instance.configure(attemptFormat, surface, null, 0)
                     run.firstFrame = true
+                    run.reportsLost = false
                     instance.setOnFrameRenderedListener({ activeCodec, ptsUs, shownNs ->
                         if (isVisibleRun(run) && !run.hidden && codec === activeCodec &&
                             watchdog.onFrameRendered(shownNs)
                         ) {
+                            run.reportsLost = false
                             run.stats.onShown(ptsUs, shownNs)?.let { report ->
                                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                     "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
@@ -263,13 +267,7 @@ class MirrorDecoder(
                                         "decodingMs=${run.decodingNs / 1_000_000L}")
                                 onReport(report.summary(cfg, codecName))
                             }
-                            if (run.firstFrame) {
-                                run.firstFrame = false
-                                Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                                    "route=mirror_decoder generation=$generation event=first_frame codec=$codecName " +
-                                        "elapsedMs=${SystemClock.elapsedRealtime() - startedMs}")
-                                onFirstFrameRendered()
-                            }
+                            onFirstPicture(run, codecName, startedMs)
                         }
                     }, renderListenerHandler)
                     instance.start()
@@ -380,9 +378,11 @@ class MirrorDecoder(
                 outputWatchdog.awaitFirstFrame(System.nanoTime())
                 val held = run.heldOutput
                 run.heldOutput = -1
+                run.reportsLost = Build.VERSION.SDK_INT < 29
                 if (held >= 0) {
                     current.releaseOutputBuffer(held, true)
                     outputWatchdog.onOutputReleased()
+                    confirmWithoutReport(run, current, outputWatchdog)
                 } else requestRestart()
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=screen_returned held=${held >= 0}")
@@ -572,10 +572,30 @@ class MirrorDecoder(
             try {
                 currentCodec.queueInputBuffer(inputIndex, 0, payloadSize, ptsUs, codecFlags)
                 frameGate.onFrameSubmitted(flags)
-                if (picture && !decodeOnly) outputWatchdog.onFrameQueued()
+                if (decodeOnly) outputWatchdog.onReplayed() else if (picture) outputWatchdog.onFrameQueued()
             } catch (error: IllegalStateException) {
                 recover(currentCodec, "queue_input", error)
             }
+        }
+    }
+
+    private fun onFirstPicture(run: DecodeRun, codecName: String, startedMs: Long) {
+        if (!run.firstFrame) return
+        run.firstFrame = false
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+            "route=mirror_decoder generation=${run.stream.generation} event=first_frame codec=$codecName " +
+                "elapsedMs=${SystemClock.elapsedRealtime() - startedMs}")
+        onFirstFrameRendered()
+    }
+
+    /** Without reports from Android, a picture sent to the screen is the best proof that it appeared. */
+    private fun confirmWithoutReport(run: DecodeRun, activeCodec: MediaCodec, watchdog: MirrorOutputWatchdog) {
+        if (!run.reportsLost) return
+        val sentNs = System.nanoTime()
+        renderListenerHandler.post {
+            if (run.reportsLost && isVisibleRun(run) && !run.hidden && codec === activeCodec &&
+                watchdog.onFrameRendered(sentNs)
+            ) onFirstPicture(run, "unreported", SystemClock.elapsedRealtime())
         }
     }
 
@@ -596,6 +616,7 @@ class MirrorDecoder(
             if (index < 0) return
             activeCodec.releaseOutputBuffer(index, show)
             outputWatchdog.onOutputReleased(show)
+            if (show) confirmWithoutReport(run, activeCodec, outputWatchdog)
         }
         while (run.running.get()) {
             val outIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 0L)
@@ -632,6 +653,7 @@ class MirrorDecoder(
                     run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
                     outputWatchdog.onOutputReleased()
+                    confirmWithoutReport(run, activeCodec, outputWatchdog)
                 }
             } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val outFmt = activeCodec.outputFormat
@@ -791,6 +813,12 @@ internal class MirrorOutputWatchdog(
         firstFrameDeadlineMs = null
         lastOutputMs = null
         queuedFrames = 0
+    }
+
+    /** A long mirroring takes seconds to decode again from its last key frame. That is progress, not a failure. */
+    @Synchronized
+    fun onReplayed() {
+        if (recoveryStartedMs != null) recoveryStartedMs = elapsedMs()
     }
 
     @Synchronized
