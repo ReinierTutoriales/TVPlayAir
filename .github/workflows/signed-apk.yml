@@ -1,14 +1,14 @@
 name: Signed APK
 
+# Publishing a release vX.Y.Z builds, signs and attaches its APK.
+# Run it by hand with a version to attach the APK of a release that already exists.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
-      version_code:
-        description: "Android versionCode (greater than the last distributed version)"
-        required: true
-        type: string
-      version_name:
-        description: "Version shown in Android Settings, such as 1.0.0"
+      version:
+        description: "Versión ya publicada en Releases, como 0.2.5"
         required: true
         type: string
 
@@ -16,16 +16,57 @@ permissions:
   contents: read
 
 jobs:
+  # A release runs on its tag, and the signing key is only for main.
+  start-on-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the signed build on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh workflow run signed-apk.yml --repo "$GITHUB_REPOSITORY" --ref main -f "version=${TAG#v}"
+
   signed-apk:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: apk-signing
+    concurrency:
+      group: signed-apk-${{ inputs.version }}
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Take the code of the version
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]; then
+            echo "::error::La versión debe tener tres números, como 0.2.5."
+            exit 1
+          fi
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json tagName
+          # Only code that is already in main is signed.
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" "$GITHUB_SHA"; then
+            echo "::error::La versión v$VERSION no sale de la rama main."
+            exit 1
+          fi
+          git checkout --detach "refs/tags/v$VERSION"
+          # Android only updates to a greater versionCode: 0.2.5 is 205 and 1.0.0 is 10000.
+          IFS=. read -r major minor patch <<< "$VERSION"
+          {
+            echo "VERSION_NAME=$VERSION"
+            echo "VERSION_CODE=$((major * 10000 + minor * 100 + patch))"
+          } >> "$GITHUB_ENV"
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
         with:
@@ -39,20 +80,9 @@ jobs:
         run: sdkmanager --install "platforms;android-37.2" "build-tools;36.0.0" "ndk;30.0.16248370" "cmake;4.4.5"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
-      - name: Build unsigned release
-        env:
-          VERSION_CODE: ${{ inputs.version_code }}
-          VERSION_NAME: ${{ inputs.version_name }}
+      - name: Test and build unsigned release
         run: |
-          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || (( VERSION_CODE > 2100000000 )); then
-            echo "::error::Invalid Android versionCode."
-            exit 1
-          fi
-          if [[ ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid versionName."
-            exit 1
-          fi
-          bash ./gradlew --no-daemon :app:assembleRelease \
+          bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease \
             "-PtvplayairVersionCode=$VERSION_CODE" "-PtvplayairVersionName=$VERSION_NAME"
       - name: Sign and verify release APK
         env:
@@ -85,12 +115,13 @@ jobs:
             echo "::error::Unexpected signing certificate."
             exit 1
           fi
-          sha256sum tvplayair-release.apk > tvplayair-release.apk.sha256
-      - name: Upload signed APK
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: tvplayair-release
-          path: |
-            tvplayair-release.apk
-            tvplayair-release.apk.sha256
-          if-no-files-found: error
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging tvplayair-release.apk |
+            grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
+      - name: Add the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="TVPlayAir-$VERSION_NAME.apk"
+          mv tvplayair-release.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          gh release upload "v$VERSION_NAME" "$apk" "$apk.sha256" --clobber --repo "$GITHUB_REPOSITORY"
