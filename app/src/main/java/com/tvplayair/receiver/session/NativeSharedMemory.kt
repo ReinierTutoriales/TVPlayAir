@@ -17,7 +17,7 @@ object NativeSharedMemory {
         System.loadLibrary("tvplayair_native")
     }
 
-    external fun nativeCreateProducerBuffer(kind: Int, legacyFd: Int): Int
+    external fun nativeCreateProducerBuffer(kind: Int): Int
     external fun nativeMapConsumerBuffer(kind: Int, fd: Int, bytes: Long): Boolean
     external fun nativeVideoConsumerEpoch(): Long
     external fun nativeRequestVideoRestart(epoch: Long)
