@@ -105,6 +105,9 @@ class MirrorTv(Tv):
             if len(raw) < 16:
                 continue
             width, height = np.frombuffer(raw, "<u4", 2)
+            # Android 7 sometimes ends a screenshot early.
+            if len(raw) < 12 + int(width) * int(height) * 4:
+                continue
             frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
             frame = frame.reshape(height, width, 4)
             name, number = self._mirror(frame[:, :, :3])

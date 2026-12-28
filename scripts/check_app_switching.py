@@ -290,8 +290,13 @@ def connect_phone(apps):
         adb("emu", "redir", "add", f"udp:{host_port}:{port}")
         return "127.0.0.1", host_port
 
+    # The network of the Android 9 emulator refuses connections from outside.
+    forwarded = shell("getprop ro.build.version.sdk").strip() == "28"
     for host_port, port in ((17_000, 7_000), (15_000, 5_000), (17_100, 7_100)):
-        adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
+        if forwarded:
+            adb("forward", f"tcp:{host_port}", f"tcp:{port}")
+        else:
+            adb("emu", "redir", "add", f"tcp:{host_port}:{port}")
     phone = Phone(17_000, 15_000, open_udp, mirror_port=17_100)
     for app in apps:
         phone.tone(app.hz)
