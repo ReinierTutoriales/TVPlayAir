@@ -1,5 +1,6 @@
 package com.tvplayair.receiver.session
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -60,7 +61,8 @@ private const val TCP_KEEPCNT = 6
 internal fun enableSenderKeepAlive(socket: Socket) {
     runCatching {
         socket.keepAlive = true
-        if (android.os.Build.VERSION.SDK_INT < 26) return
+        // Before Android 10 fromSocket returns the socket itself, so closing the result would end the connection.
+        if (Build.VERSION.SDK_INT < 29) return
         // The duplicate shares the underlying socket and its options.
         ParcelFileDescriptor.fromSocket(socket).use { descriptor ->
             val fd = descriptor.fileDescriptor

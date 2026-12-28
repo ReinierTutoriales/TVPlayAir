@@ -54,9 +54,6 @@ class MirrorDecoder(
         private const val RESTART_INTERVAL_MS = 5_000L
         private const val MIN_INPUT_BYTES = 1024 * 1024
         private const val SURFACE_CHANGE_MS = 300L
-        private const val OUTDATED_NS = 250_000_000L
-        // A decoder that never catches up still has to show something.
-        private const val OUTDATED_STEP_NS = 66_000_000L
 
         // A recreated Activity shares the same decoder slot and ring consumer.
         private val decoderExecutor = Executors.newSingleThreadExecutor { task ->
@@ -559,10 +556,9 @@ class MirrorDecoder(
                 ptsUs, PicturesInDecoder.Picture(
                     queuedNs = System.nanoTime(),
                     showAtNs = showAtNs,
+                    arrivalNs = arrivalNs,
                     decodeOnly = decodeOnly,
-                    // The decoder needs an old picture, but the person does not. The newest one is always shown.
-                    outdated = (flags and MirrorFrameGate.FLAG_FOLLOWED) != 0 &&
-                        System.nanoTime() - (showAtNs ?: arrivalNs) > OUTDATED_NS
+                    followed = (flags and MirrorFrameGate.FLAG_FOLLOWED) != 0
                 )
             )
             if (!picture) {
@@ -621,12 +617,18 @@ class MirrorDecoder(
                 val renderTime = picture?.showAtNs?.takeIf { it > nowNs && it - nowNs <= MirrorFrameClock.MAX_WAIT_NS }
                 finish(newest, show = false)
                 newest = -1
-                if (picture?.outdated == true && nowNs - run.lastPictureNs < OUTDATED_STEP_NS) {
+                // The decoder needs a late picture, but the person does not. The newest one is always shown.
+                if (picture != null && skipsLatePicture(
+                        nowNs, picture.showAtNs, picture.arrivalNs, run.lastPictureNs,
+                        followed = picture.followed || inDecoder.newestPtsUs > bufferInfo.presentationTimeUs
+                    )
+                ) {
                     finish(outIndex, show = false)
                 } else if (renderTime == null || run.withoutScreen) {
                     run.lastPictureNs = nowNs
                     newest = outIndex
                 } else {
+                    run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
                     outputWatchdog.onOutputReleased()
                 }
@@ -671,7 +673,12 @@ class MirrorDecoder(
 
 /** What the decoder does not return with its finished pictures. */
 private class PicturesInDecoder {
-    class Picture(val queuedNs: Long, val showAtNs: Long?, val decodeOnly: Boolean, val outdated: Boolean)
+    class Picture(
+        val queuedNs: Long, val showAtNs: Long?, val arrivalNs: Long, val decodeOnly: Boolean, val followed: Boolean
+    )
+
+    var newestPtsUs = Long.MIN_VALUE
+        private set
 
     // A decoder that drops pictures must not fill the memory.
     private val pictures = object : LinkedHashMap<Long, Picture>() {
@@ -680,11 +687,15 @@ private class PicturesInDecoder {
 
     fun add(ptsUs: Long, picture: Picture) {
         pictures[ptsUs] = picture
+        newestPtsUs = ptsUs
     }
 
     fun remove(ptsUs: Long): Picture? = pictures.remove(ptsUs)
 
-    fun clear() = pictures.clear()
+    fun clear() {
+        pictures.clear()
+        newestPtsUs = Long.MIN_VALUE
+    }
 }
 
 /** Shared by the decoder worker and the active codec's render callback. */

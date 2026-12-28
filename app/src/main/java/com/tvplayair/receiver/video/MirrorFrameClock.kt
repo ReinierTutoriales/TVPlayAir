@@ -2,6 +2,22 @@ package com.tvplayair.receiver.video
 
 import kotlin.math.abs
 
+private const val LATE_NS = 30_000_000L
+private const val LATE_WITHOUT_CLOCK_NS = 250_000_000L
+// A TV that never catches up still has to show something.
+private const val LATE_STEP_NS = 66_000_000L
+
+/**
+ * Whether to leave out a picture because its moment passed and a newer one exists. Showing each of them on a slow TV
+ * would keep the picture behind the sound for good.
+ */
+internal fun skipsLatePicture(
+    nowNs: Long, showAtNs: Long?, arrivalNs: Long, lastPictureNs: Long, followed: Boolean
+): Boolean {
+    val late = if (showAtNs != null) nowNs - showAtNs > LATE_NS else nowNs - arrivalNs > LATE_WITHOUT_CLOCK_NS
+    return followed && late && nowNs - lastPictureNs < LATE_STEP_NS
+}
+
 /**
  * Decides when each mirrored picture appears.
  *
