@@ -26,6 +26,7 @@ from fake_iphone import App, Music, Phone, RemoteControl, Video
 PACKAGE = "com.tvplayair.receiver"
 WINDOW = 0.1
 STALL = 1.0
+SHORT_STALL = 0.35
 COLORS = {"red": (224, 40, 40), "green": (30, 170, 60), "blue": (40, 60, 230), "yellow": (230, 200, 30),
           "magenta": (210, 40, 200)}
 MEDIA_PORT = 18_000
@@ -158,7 +159,9 @@ class Tv:
             position = int((at - self.started) * rate) - len(piece)
             if position - cursor > rate * 0.15 or cursor - position > rate * 0.5:
                 # A TV without sound writes zeros for a while first. Without them, the emulator itself fell behind.
-                if 0 < position - cursor < rate * STALL and track[max(0, cursor - rate // 20):cursor].any():
+                # After zeros only a short gap is a delay of the emulator.
+                heard = track[max(0, cursor - rate // 20):cursor].any()
+                if 0 < position - cursor < rate * (STALL if heard else SHORT_STALL):
                     stalls.append((cursor / rate, position / rate))
                 if position > cursor:
                     self.unwritten.append((self.started + cursor / rate, self.started + position / rate))
@@ -179,10 +182,12 @@ class Tv:
             result.append((self.started + index * WINDOW, self.apps[best].name if values[best] > 5 else "silence"))
         for start, end in stalls:
             first, last = int(start / WINDOW), min(int(end / WINDOW), len(result) - 1)
+            before = result[max(first, 1) - 1][1]
             for index in range(max(first, 1), last + 1):
-                result[index] = (result[index][0], result[index - 1][1])
+                # Nobody knows what the TV played here, so it must not make a silence longer.
+                result[index] = (result[index][0], before if before != "silence" else None)
         print(f"The emulator fell behind {len(stalls)} times, {max((b - a for a, b in stalls), default=0):.2f} s at most")
-        return result
+        return [sample for sample in result if sample[1]]
 
 
 def runs(samples, ignore=0.0):
