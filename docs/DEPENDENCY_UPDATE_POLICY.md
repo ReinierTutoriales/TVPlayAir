@@ -17,6 +17,20 @@ En cada cambio de implementación o publicación se revisan **todas** las versio
 5. No declarar actualización completa si alguna versión sigue pendiente, el build falla o la compatibilidad no se ha demostrado.
 6. Revisar dependencias transitivas y CVEs, generar evidencia CI y registrar excepciones con fecha de revisión.
 
+## Correcciones adelantadas de Media3 (2026-12-28)
+
+Media3 sigue en 1.12.0-rc02. Su rama `main` corrige fallos que no están en esa versión ni en la rama `release-1.12.0`. Al adoptar una versión que los incluya, retirar lo adelantado aquí.
+
+| Corrección en Media3 | En TVPlayAir |
+|---|---|
+| [Directo que pierde su fecha](https://github.com/androidx/media/commit/3b094b94bf754b068add8390d6276b266c57cc46) | **Reproducido y corregido** en `CorrectedHlsPlaylists.kt`. Con la rc02, el vídeo se paraba al cambiar de programa y no volvía |
+| [Archivos con dos puntos en el nombre](https://github.com/androidx/media/commit/f98888cf2457297a723dc586c633aacaa4c64730) | **Reproducido y corregido** en `HlsReferences.kt`, también en las listas que pasan por el teléfono |
+| [Parar un decodificador que falló, API 30 a 32](https://github.com/androidx/media/commit/ac3897139f4a05c53c86ba6a0cf39c73f8f77e08) y [sonoridad, API 35 o posterior](https://github.com/androidx/media/commit/9c491992181220f599b84f3830d96684b11c0d63) | **Mitigado, sin reproducir**: el vídeo se prepara otra vez, con tres intentos como máximo (`isCodecStateError`), en vez de terminar |
+| [Retroceso en LL-HLS](https://github.com/androidx/media/commit/c3c882d538a6f7e3b6abb19e49a6126b556be0e1) | No se da: exige conservar lo ya visto, y el reproductor no lo hace |
+| [Fuga de memoria en Fire TV Stick 4K (AFTKM)](https://github.com/androidx/media/commit/149bb40d2b9251c0f04b5dd181bccc22115a5350) | Solo ese modelo. Esperar a la versión publicada |
+
+Los dos primeros se comprueban con `scripts/check_live_playlists.py`. Falta un directo con cambio de programa en un TV real.
+
 ## Estado verificado 2026-12-26
 
 | Componente | Antes | Ahora | Motivo y fuente |

@@ -30,8 +30,14 @@ internal class DirectPlaybackRecovery(private val nowMs: () -> Long = { System.n
     /**
      * [failedVideoMimeType] is the format of the video decoder that failed, if one did.
      * [httpStatus] is the answer of the media server, if it gave one.
+     * [codecStateError] is the result of [isCodecStateError].
      */
-    fun next(errorCode: Int, failedVideoMimeType: String? = null, httpStatus: Int? = null): Action {
+    fun next(
+        errorCode: Int,
+        failedVideoMimeType: String? = null,
+        httpStatus: Int? = null,
+        codecStateError: Boolean = false
+    ): Action {
         // A video that was playing waits for its network or server. Media3 paces the loads of each attempt.
         if (hasPlayed && isOutage(errorCode, httpStatus)) {
             val now = nowMs()
@@ -57,6 +63,9 @@ internal class DirectPlaybackRecovery(private val nowMs: () -> Long = { System.n
                 if (triedH264 || failedVideoMimeType == null || failedVideoMimeType == MimeTypes.VIDEO_H264) {
                     Action.GIVE_UP
                 } else Action.PREPARE_WITH_H264
+            // The player has already let go of that decoder, and prepare() opens a new one.
+            PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ->
+                if (codecStateError) Action.PREPARE else Action.GIVE_UP
             else -> Action.GIVE_UP
         }
         if (action == Action.GIVE_UP || attempts >= MAX_ATTEMPTS) return Action.GIVE_UP
@@ -79,3 +88,12 @@ internal class DirectPlaybackRecovery(private val nowMs: () -> Long = { System.n
         const val MAX_OUTAGE_MS = 60_000L
     }
 }
+
+/**
+ * Android 11 and 12 can throw while Media3 1.12.0-rc02 stops a decoder that failed or that the TV took back.
+ * Media3 reports it as an unexpected error (corrected in androidx/media ac389713 and 9c491992).
+ */
+internal fun isCodecStateError(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(6).any {
+        it is IllegalStateException && it.stackTrace.firstOrNull()?.className == "android.media.MediaCodec"
+    }

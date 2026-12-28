@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -284,7 +285,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             ?.rendererFormat?.sampleMimeType?.takeIf { MimeTypes.isVideo(it) }
         val httpStatus = generateSequence<Throwable>(error) { it.cause }.take(6)
             .filterIsInstance<InvalidResponseCodeException>().firstOrNull()?.responseCode
-        val action = recovery.next(error.errorCode, failedVideoMimeType, httpStatus)
+        val action = recovery.next(error.errorCode, failedVideoMimeType, httpStatus, isCodecStateError(error))
         when (action) {
             DirectPlaybackRecovery.Action.GIVE_UP -> return false
             DirectPlaybackRecovery.Action.PREPARE -> Unit
@@ -364,9 +365,15 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
                 .setPrioritizeTimeOverSizeThresholdsForStreaming(false)
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
-            .setDataSourceFactory(httpDataSourceFactory)
-            .setLoadErrorHandlingPolicy(FcupLoadErrorHandlingPolicy())
+        val loadErrorPolicy = FcupLoadErrorHandlingPolicy()
+        val mediaSourceFactory = DirectMediaSourceFactory(
+            HlsMediaSource.Factory(httpDataSourceFactory)
+                .setPlaylistParserFactory(CorrectedHlsPlaylistParserFactory())
+                .setLoadErrorHandlingPolicy(loadErrorPolicy),
+            DefaultMediaSourceFactory(appContext)
+                .setDataSourceFactory(httpDataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
+        )
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
