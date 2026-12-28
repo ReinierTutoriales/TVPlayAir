@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -125,6 +126,7 @@ class MdnsAdvertiser(
         private const val CHECK_INTERVAL_MS = 15 * 60_000L
         // Android needs about 1 s to check that nobody else on the network has the name.
         private const val REGISTER_TIMEOUT_MS = 5_000L
+        private const val MAX_UNANSWERED = 3
         // Each address adds about 110 bytes to an answer that Android limits to 1500.
         private const val MANY_IPV6_ADDRESSES = 6
 
@@ -157,7 +159,7 @@ class MdnsAdvertiser(
     private var link: LinkProperties? = null
     private var responder: MdnsResponder? = null
     private var responderAddress: Inet4Address? = null
-    // Android stopped announcing on this network although it did before.
+    // Android does not announce on this network, or stopped doing it.
     private var systemMdnsFailed = false
 
     @Synchronized
@@ -229,6 +231,18 @@ class MdnsAdvertiser(
             (systemMdnsFailed || overflowsSystemMdns(
                 Build.VERSION.SDK_INT, properties.linkAddresses.count { it.address is Inet6Address }
             ))
+
+    /** Returns whether the app takes over the announcement. */
+    private fun announceWithoutSystem(reason: String): Boolean {
+        if (responder != null || systemMdnsFailed) return false
+        // Phones cannot reach the TV through a mobile network.
+        val capabilities = activeNetwork?.let { connectivityManager?.getNetworkCapabilities(it) }
+        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) != false) return false
+        systemMdnsFailed = true
+        if (!needsResponder(link)) return false
+        reregister(reason)
+        return true
+    }
 
     private fun startResponder(config: AirPlayAdvertiseConfig) {
         val properties = link?.takeIf(::needsResponder) ?: return
@@ -360,6 +374,7 @@ class MdnsAdvertiser(
         private var announcedAgain = false
         private var wasSeen = false
         private var registerTimeoutMs = REGISTER_TIMEOUT_MS
+        private var unanswered = 0
 
         /** Android has the service and has not said yet whether it is on the network. */
         var isPending = false
@@ -386,6 +401,12 @@ class MdnsAdvertiser(
         private val registerTimeout = Runnable {
             synchronized(this@MdnsAdvertiser) {
                 if (advertisements[serviceType] !== this || !isPending) return@synchronized
+                unanswered++
+                // An answer about the other service proves that this network takes them.
+                val otherAnswered = advertisements.values.any { it !== this && !it.isPending }
+                if (unanswered >= (if (otherAnswered) 2 else MAX_UNANSWERED) &&
+                    announceWithoutSystem("the system does not answer")
+                ) return@synchronized
                 Log.w(TAG, "Android does not answer about $serviceType; registering it again")
                 stop()
                 // Without a network that takes services there is no answer either.
@@ -395,6 +416,7 @@ class MdnsAdvertiser(
         }
 
         fun onNewNetwork() {
+            unanswered = 0
             registerTimeoutMs = REGISTER_TIMEOUT_MS
             awaitRegistration()
         }
@@ -426,6 +448,7 @@ class MdnsAdvertiser(
                     synchronized(this@MdnsAdvertiser) {
                         if (listener === this) {
                             registrationAnswered()
+                            unanswered = 0
                             Log.i(TAG, "Registered $serviceType as ${serviceInfo.serviceName}:${info.port}")
                             if (isAirPlay) onAirPlayAvailability(ReceiverAvailability.AVAILABLE)
                             verify(serviceInfo.serviceName)
@@ -513,13 +536,7 @@ class MdnsAdvertiser(
          */
         private fun onNotSeen() {
             stopVerification()
-            if (announcedAgain && wasSeen && responder == null && !systemMdnsFailed) {
-                systemMdnsFailed = true
-                if (link?.let(::needsResponder) == true) {
-                    reregister("the system stopped announcing")
-                    return
-                }
-            }
+            if (announcedAgain && wasSeen && announceWithoutSystem("the system stopped announcing")) return
             if (announcedAgain) {
                 Log.w(TAG, "$serviceType is registered, but this device does not see it")
                 return

@@ -446,10 +446,10 @@ Cuatro fallos o riesgos corregidos con código propio. Validación en el TV: pue
 |---|---|---|---|
 | Una app pausa la música sin enviar `FLUSH` | La TV mostraba «reproduciendo» y la barra avanzaba | Pausa a los 1,5 s sin sonido, en la posición del último sonido | No hay un temporizador en reposo. El número de paquete distingue una pausa de una red caída, y en ese caso la barra recupera lo perdido |
 | Idioma del audio elegido en el móvil | La TV ponía el suyo | Se respeta el que la lista marca como elegido | Solo en listas que sirve el móvil. En los demás vídeos sigue mandando el idioma de la TV |
-| Android deja de anunciar el servicio al cabo de horas | La TV desaparecía de la lista hasta reiniciar la app | Se comprueba cada 15 min. Si falta dos veces, la app se anuncia por sí misma | No se vuelve a registrar una y otra vez, ni se toca en equipos que nunca se ven a sí mismos |
+| Android deja de anunciar el servicio al cabo de horas | La TV desaparecía de la lista hasta reiniciar la app | Se comprueba cada 15 min. Si falta dos veces, o si Android no contesta al registrarla, la app se anuncia por sí misma | No se vuelve a registrar una y otra vez, ni se toca en equipos que nunca se ven a sí mismos |
 | Vídeos web en Android 7 | Fallaban los sitios con certificados que ese Android no conoce | La app incluye esos dos certificados raíz | Solo en Android 7. No se aceptan certificados sin comprobar |
 
-`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. Las otras dos no se han reproducido: el emulador no olvida el servicio al cabo de horas.
+`check_app_switching.py` repite la pausa sin aviso y `check_faults.py --part playlists` el idioma elegido. En `check_many_ipv6.sh`, tras un corte de Wi-Fi, Android 14 dejó de contestar sobre `_raop` durante un minuto pese a tres registros nuevos. Ahora la app toma el relevo a los 15 s. No se han reproducido el olvido al cabo de horas ni los certificados de Android 7.
 
 También se probó pedir al decodificador de la duplicación una velocidad de 120 o 60 imágenes/s y se **descartó**: no hay una mejora medida, y las dos pasadas del ritmo a 60 imágenes/s salieron en rojo. La misma prueba ya fallaba a veces sin ese cambio, así que no se le puede atribuir. Reabrir solo con una medida en un TV real.
 
