@@ -57,6 +57,11 @@ void OboeConsumer::stop() {
     }
     // Close outside streamMutex_ to avoid deadlocking with onErrorAfterClose().
     if (localStream) {
+        // More than zero xruns means that the buffer of this TV ran out of sound.
+        const auto xRuns = localStream->getXRunCount();
+        __android_log_print(ANDROID_LOG_INFO, kLogTag, "Oboe stream closing: xRuns=%d burst=%d bufSize=%d bufCap=%d",
+                            xRuns ? xRuns.value() : -1, localStream->getFramesPerBurst(),
+                            localStream->getBufferSizeInFrames(), localStream->getBufferCapacityInFrames());
         localStream->requestStop();
         localStream->close();
     }
