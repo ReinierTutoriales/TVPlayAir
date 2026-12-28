@@ -232,6 +232,9 @@ class Check:
                 ("picture", self.tv.pictures, screen, 0.0), ("sound", sounds, sound, 0.35)
             ):
                 part = runs([sample for sample in samples if start <= sample[0] < end - 0.2], ignore)
+                if label == "sound" and samples and not part:
+                    # Only gaps after a silence are left out, so a step without any other sample was silent.
+                    part = [["silence", start, start]]
                 history = " > ".join(f"{run[0]} {run[1] - start:.1f}s" for run in part) or "nothing"
                 line.append(f"{label}: {history}")
                 if expected is None:
