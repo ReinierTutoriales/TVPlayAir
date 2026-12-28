@@ -320,6 +320,7 @@ class MirrorDecoder(
         val generation = run.stream.generation
         var activeCodec = codec
         var lastFailedCodec: String? = null
+        var lastStalledCodec: String? = null
         var lastRestartMs = SystemClock.elapsedRealtime()
         outputWatchdog.awaitFirstFrame()
 
@@ -336,9 +337,10 @@ class MirrorDecoder(
                 "route=mirror_decoder generation=$generation event=await_keyframe reason=$operation")
             // Some decoders start and then reject the first picture. Choosing the same one again would never show it.
             val failedAtStart = run.firstFrame && !reclaimed && operation != "surface"
-            if (operation == "render_stall" || failedAtStart) {
-                lastFailedCodec = runCatching { codecToRelease.name }.getOrNull()
-            }
+            val name = runCatching { codecToRelease.name }.getOrNull()
+            // One stop can come from a busy TV. Another decoder is often slower, so it takes over after a second one.
+            if (failedAtStart || (operation == "render_stall" && name == lastStalledCodec)) lastFailedCodec = name
+            if (operation == "render_stall") lastStalledCodec = name
             releaseCodec(codecToRelease, reclaimed)
             activeCodec = null
             run.heldOutput = -1
@@ -708,6 +710,7 @@ internal class MirrorOutputWatchdog(
         const val STARTUP_FRAME_THRESHOLD = 8
         const val STALL_TIMEOUT_MS = 2_000L
         const val RECOVERY_TIMEOUT_MS = 5_000L
+        const val UNREPORTED_TIMEOUT_MS = 10_000L
     }
 
     private var visibleSinceNs: Long? = Long.MIN_VALUE
@@ -800,11 +803,13 @@ internal class MirrorOutputWatchdog(
     @Synchronized
     fun renderStalled(): Boolean {
         val threshold = if (hasRendered) PENDING_FRAME_THRESHOLD else STARTUP_FRAME_THRESHOLD
-        val started = if (allowLegacyOutputProgress && hasRendered) {
-            maxOf(waitingSinceMs, lastOutputMs ?: waitingSinceMs)
-        } else waitingSinceMs
-        return recoveryStartedMs == null && queuedFrames >= threshold &&
-            elapsedMs() - started >= STALL_TIMEOUT_MS
+        if (recoveryStartedMs != null || queuedFrames < threshold) return false
+        val now = elapsedMs()
+        // Android can delay its reports on a busy TV. Starting again a decoder that still delivers pictures would
+        // stop the image for seconds.
+        val started = if (hasRendered) maxOf(waitingSinceMs, lastOutputMs ?: waitingSinceMs) else waitingSinceMs
+        return now - started >= STALL_TIMEOUT_MS ||
+            (!allowLegacyOutputProgress && now - waitingSinceMs >= UNREPORTED_TIMEOUT_MS)
     }
 }
 
