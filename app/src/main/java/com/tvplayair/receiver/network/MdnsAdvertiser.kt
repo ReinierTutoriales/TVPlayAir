@@ -481,6 +481,7 @@ class MdnsAdvertiser(
                         Log.w(TAG, "Could not check $serviceType on the network (code=$errorCode)")
                         handler.removeCallbacks(verifyTimeout)
                         verification = null
+                        if (wasSeen) handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                     }
                 }
 
@@ -501,6 +502,7 @@ class MdnsAdvertiser(
                 .onFailure {
                     Log.w(TAG, "Could not check $serviceType on the network", it)
                     verification = null
+                    if (wasSeen) handler.postDelayed(periodicCheck, CHECK_INTERVAL_MS)
                 }
         }
 

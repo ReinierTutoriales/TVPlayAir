@@ -222,10 +222,12 @@ class RaopUdpSessionIsolationTest {
             }
             now = 9_000L
             receiver.noticeQuiet(transport)
+            assertEquals(emptyList<String>(), changes)
             receive(65535, 352L)
             now = 10_000L
             receiver.noticeQuiet(transport)
-            assertEquals(emptyList<String>(), changes)
+            assertEquals(listOf("sound 0"), changes)
+            changes.clear()
 
             now = 10_500L
             receiver.noticeQuiet(transport)
@@ -237,8 +239,14 @@ class RaopUdpSessionIsolationTest {
 
             now = 12_600L
             receiver.noticeQuiet(transport)
-            receive(251, 352L + 441_352L + 88_200L)
-            assertEquals(listOf("quiet 2100", "sound 2000"), changes.drop(2))
+            receive(251, 352L + 441_352L + 88_000L)
+            assertEquals(listOf("quiet 2100", "sound 1995"), changes.drop(2))
+
+            // A pause of a minute that also lost a packet is still a pause.
+            now = 72_600L
+            receiver.noticeQuiet(transport)
+            receive(253, 352L + 441_352L + 88_000L + 2_646_000L)
+            assertEquals(listOf("quiet 60000", "sound 15"), changes.drop(4))
         } finally {
             receiver.stop()
         }

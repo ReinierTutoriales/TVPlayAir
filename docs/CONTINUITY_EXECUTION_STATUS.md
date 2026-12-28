@@ -438,11 +438,11 @@ No hay capturas de un iPhone que conteste sin identificador. El registro `<- FCU
 
 El olvido de Android se midió en el emulador con `check_many_ipv6.sh`: 3 de 12 cortes de Wi-Fi. En uno de ellos el registro del sistema y los paquetes muestran que `_raop` no llegó a anunciarse. El emulador pasa a su red móvil durante el corte, así que equivale a una TV con otra red de respaldo, no a una que solo tiene Wi-Fi.
 
-## Contraste con métodos de uso extendido (2026-12-28)
+## Pausas, idioma y anuncio (2026-12-28)
 
-Cinco situaciones que otros ya resolvían y aquí fallaban. Cada solución se revisó antes de adaptarla. Validación en el TV: puertas 46 a 49 **pendientes**.
+Cinco fallos o riesgos corregidos con código propio. Validación en el TV: puertas 46 a 49 **pendientes**.
 
-| Situación | Antes | Ahora | Diferencia con la solución habitual |
+| Situación | Antes | Ahora | Por qué así |
 |---|---|---|---|
 | Una app pausa la música sin enviar `FLUSH` | La TV mostraba «reproduciendo» y la barra avanzaba | Pausa a los 1,5 s sin sonido, en la posición del último sonido | No hay un temporizador en reposo. El número de paquete distingue una pausa de una red caída, y en ese caso la barra recupera lo perdido |
 | Idioma del audio elegido en el móvil | La TV ponía el suyo | Se respeta el que la lista marca como elegido | Solo en listas que sirve el móvil. En los demás vídeos sigue mandando el idioma de la TV |

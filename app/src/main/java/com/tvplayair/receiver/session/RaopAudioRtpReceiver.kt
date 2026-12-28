@@ -406,6 +406,7 @@ class RaopAudioRtpReceiver(
         // Confined to the thread that receives the audio.
         var lastPacket: RtpAudioPacket? = null
         var lastPacketMs = 0L
+        var samplesPerPacket = 0L
         var quiet = false
 
         fun close() {
@@ -720,13 +721,18 @@ class RaopAudioRtpReceiver(
         val previous = session.lastPacket
         session.lastPacket = packet
         session.lastPacketMs = nowMs()
-        if (!session.quiet || previous == null) return
+        val skipped = if (previous == null) 0 else (packet.sequenceNumber - previous.sequenceNumber) and 0xFFFF
+        val samples = if (previous == null) 0L else (packet.timestamp - previous.timestamp) and 0xFFFF_FFFFL
+        if (previous != null && !session.quiet) {
+            if (skipped == 1) session.samplesPerPacket = samples
+            return
+        }
         session.quiet = false
-        // The sender numbers each packet that it sends. A jump means that they were lost, not that it paused.
-        val skipped = (packet.sequenceNumber - previous.sequenceNumber) and 0xFFFF
-        val samples = (packet.timestamp - previous.timestamp) and 0xFFFF_FFFFL
-        val lostMs = if (skipped in 2..MAX_LOST_PACKETS) samples * 1_000L / 44_100L else 0L
-        session.owner?.let { onSoundReturned(it, lostMs) }
+        // The sender numbers each packet that it sends, so a jump means that they were lost. Its clock also
+        // runs while it pauses, so the time that was lost comes from the packets.
+        val lostSamples = if (skipped in 2..MAX_LOST_PACKETS) minOf(samples, skipped * session.samplesPerPacket) else 0L
+        val sampleRate = clockSampleRate.takeIf { it > 0 } ?: 44_100
+        session.owner?.let { onSoundReturned(it, lostSamples * 1_000L / sampleRate) }
     }
 
     private fun logSenderClockSample(rtpTimestamp: Long, generation: Int) {
