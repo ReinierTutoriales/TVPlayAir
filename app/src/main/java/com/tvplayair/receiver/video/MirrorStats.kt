@@ -40,6 +40,8 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     private val errorsMs = ArrayList<Long>()
     private val offsetsNs = ArrayList<Long>()
     private val sentOffsetsNs = ArrayList<Long>()
+    private val soundOffsetsNs = ArrayList<Long>()
+    private var soundReadNs = 0L
 
     @Synchronized
     fun onReceived(size: Int) {
@@ -50,6 +52,14 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     @Synchronized
     fun onSent(ptsUs: Long, showAtNs: Long) {
         sentOffsetsNs += showAtNs - ptsUs * 1_000L
+        readSound(showAtNs)
+    }
+
+    /** The clock of the sound jumps for a moment when Android is busy, so one reading says little. */
+    private fun readSound(nowNs: Long) {
+        if (soundReadNs != 0L && nowNs - soundReadNs < SOUND_INTERVAL_NS) return
+        soundReadNs = nowNs
+        audioClockOffsetNs().takeIf { it != Long.MIN_VALUE }?.let { soundOffsetsNs += it }
     }
 
     /** Returns a report every [PERIOD_NS]. */
@@ -61,11 +71,13 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         lastPtsNs = ptsNs
         lastShownNs = shownNs
         offsetsNs += shownNs - ptsNs
+        readSound(shownNs)
         val periodNs = shownNs - startedNs
         if (periodNs < PERIOD_NS) return null
-        val sound = audioClockOffsetNs()
-        fun behindSoundMs(offsets: List<Long>): Int? = if (sound == Long.MIN_VALUE || offsets.isEmpty()) null
-            else ((offsets.sorted()[offsets.size / 2] - sound) / 1_000_000L).toInt()
+        fun middle(offsets: List<Long>): Long? = offsets.sorted().getOrNull(offsets.size / 2)
+        val sound = middle(soundOffsetsNs)
+        fun behindSoundMs(offsets: List<Long>): Int? =
+            sound?.let { middle(offsets)?.minus(it)?.div(1_000_000L)?.toInt() }
         val report = MirrorReport(
             received = received,
             periodNs = periodNs,
@@ -96,9 +108,12 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         errorsMs.clear()
         offsetsNs.clear()
         sentOffsetsNs.clear()
+        soundOffsetsNs.clear()
+        soundReadNs = 0L
     }
 
     private companion object {
         const val PERIOD_NS = 5_000_000_000L
+        const val SOUND_INTERVAL_NS = 100_000_000L
     }
 }

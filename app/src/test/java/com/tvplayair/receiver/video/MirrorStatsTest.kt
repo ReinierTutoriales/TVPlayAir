@@ -49,6 +49,19 @@ class MirrorStatsTest {
     }
 
     @Test
+    fun oneWrongReadingOfTheSoundClockDoesNotChangeTheReport() {
+        var reads = 0
+        val stats = MirrorStats { if (++reads >= 35) -80_000_000L else 40_000_000L }
+        var report: MirrorReport? = null
+        for (index in 0..200) {
+            report = stats.onShown(1_000_000L + index * 33_333L, 1_050_000_000L + index * 33_333_000L) ?: continue
+            break
+        }
+        assertTrue(reads >= 35)
+        assertEquals(10, checkNotNull(report).behindSoundMs)
+    }
+
+    @Test
     fun hiddenTimeAndEarlierPicturesStayOutOfTheNextReport() {
         val stats = MirrorStats { Long.MIN_VALUE }
         stats.onReceived(100)
