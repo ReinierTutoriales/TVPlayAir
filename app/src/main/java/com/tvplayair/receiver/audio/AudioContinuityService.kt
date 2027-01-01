@@ -63,7 +63,7 @@ class AudioContinuityService : Service() {
         }
 
         override fun onAudioStreamStopped(generationId: Int) {
-            if (!ownsHandoff) return
+            if (!ownsCurrentHandoff()) return
             if (generationId != 0 && audioGeneration != null && audioGeneration != generationId) return
             endHandoff()
             leaveForeground()
@@ -72,13 +72,16 @@ class AudioContinuityService : Service() {
 
         override fun onNowPlaying(metadata: RaopNowPlaying?, generationId: Int) {
             if (!ownsCurrentHandoff() || audioGeneration == null) return
+            if (generationId != 0 && audioGeneration != generationId) return
             val session = musicSession ?: BackgroundMusicSession(applicationContext, openScreen(), ::sendCommand)
                 .also { musicSession = it }
             session.show(metadata)
         }
 
         override fun onSharedMemoryDetached() {
-            if (!ownsHandoff) return
+            if (!ownsCurrentHandoff()) return
+            audioGeneration = null
+            releaseMusicSession()
             consumer?.stop()
         }
     }
@@ -124,6 +127,8 @@ class AudioContinuityService : Service() {
         }
         ownedHandoffId = requestedHandoffId
         ownsHandoff = true
+        // Let SessionService replay confirm whether the audio stream is still active.
+        audioGeneration = null
         connection?.replaceListener(listener, replay = true)
         return START_NOT_STICKY
     }
@@ -175,6 +180,7 @@ class AudioContinuityService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         if (running === this) running = null
         endHandoff()
         super.onDestroy()

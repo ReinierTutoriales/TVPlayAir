@@ -142,7 +142,7 @@ data class TvOverlayState(
             visible = visible && !enteringVideo,
             presentationState = state,
             // The new picture of the phone replaces what the last playback left on screen.
-            hold = hold.takeUnless { enteringMirror },
+            hold = hold.takeUnless { enteringMirror || state == PresentationState.RECOVERING },
             nowPlaying = if (showAudio) pendingNowPlaying ?: nowPlaying else null,
             directAudio = directAudio.takeIf { state == PresentationState.DIRECT_ACTIVE || hold == PlaybackHold.VIDEO },
             directBuffering = directBuffering && state == PresentationState.DIRECT_ACTIVE,
@@ -169,7 +169,17 @@ data class TvOverlayState(
         hold = null
     )
 
-    fun withVideoHeld(): TvOverlayState = copy(hold = PlaybackHold.VIDEO, videoControls = null)
+    fun withVideoHeld(): TvOverlayState = copy(
+        hold = PlaybackHold.VIDEO,
+        videoControls = null,
+        directAudio = directAudio?.copy(
+            isPlaying = false,
+            isBuffering = false,
+            playWhenReady = false,
+            rate = 0f,
+            canSeek = false
+        )
+    )
 
     /** The sound of the phone can outlive its picture for a moment. It is not a song to show. */
     fun withMirrorHeld(): TvOverlayState = copy(hold = PlaybackHold.MIRROR)
@@ -204,7 +214,7 @@ data class TvOverlayState(
         }
 
     fun withNowPlaying(metadata: RaopNowPlaying?, generationId: Int? = null): TvOverlayState =
-        if (generationId != null && generationId != 0 && audioGeneration != null && audioGeneration != generationId) {
+        if (audioGeneration == null || (generationId != null && generationId != 0 && audioGeneration != generationId)) {
             this
         } else when {
             // The sender clears its metadata when its stream ends.

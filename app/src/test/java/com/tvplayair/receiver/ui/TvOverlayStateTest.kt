@@ -294,4 +294,53 @@ class TvOverlayStateTest {
         assertNull(mirroring.hold)
         assertEquals("video", mirroring.withPresentation(PresentationState.MIRROR_ACTIVE).screen)
     }
+
+    @Test
+    fun recoveringPresentationClearsHeldMedia() {
+        val held = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withVideoHeld().withPresentation(PresentationState.IDLE)
+        val recovering = held.withPresentation(PresentationState.RECOVERING)
+        assertNull(recovering.hold)
+        assertTrue(recovering.showHome)
+    }
+
+    @Test
+    fun holdingAudioOnlyDirectVideoFreezesPlaybackAndSeekControls() {
+        val playing = DirectPlaybackTelemetry(
+            durationSec = 180.0,
+            positionSec = 42.0,
+            rate = 1f,
+            isPlaying = true,
+            isBuffering = false,
+            playWhenReady = true,
+            canSeek = true,
+            title = "Live Podcast",
+            audioOnly = true
+        )
+        val held = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withDirectTelemetry(playing)
+            .withVideoHeld()
+            .withPresentation(PresentationState.IDLE)
+        val audio = held.visibleDirectAudio
+        assertEquals("Live Podcast", audio?.title)
+        assertEquals(false, audio?.isPlaying)
+        assertEquals(false, audio?.isBuffering)
+        assertEquals(false, audio?.playWhenReady)
+        assertEquals(false, audio?.canSeek)
+        assertEquals(0f, audio?.rate)
+    }
+
+    @Test
+    fun delayedNowPlayingMetadataDoesNotAppearWithoutAnActiveAudioStream() {
+        val song = RaopNowPlaying(track = RaopTrack("Delayed", "Artist", null), artwork = byteArrayOf(1))
+        val standby = TvOverlayState().withNowPlaying(song)
+        assertNull(standby.nowPlaying)
+        assertTrue(standby.showHome)
+
+        val heldAudio = TvOverlayState().withAudioStreamStarted(1)
+            .withNowPlaying(song, 1)
+            .withAudioHeld(0)
+        val lateUpdate = heldAudio.withNowPlaying(song.copy(playing = true))
+        assertEquals(false, lateUpdate.nowPlaying?.playing)
+    }
 }
