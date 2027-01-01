@@ -61,7 +61,7 @@ import kotlinx.coroutines.withContext
 private val SecondaryText = Color.White.copy(alpha = 0.78f)
 private val NoCoverBackdrop = Brush.verticalGradient(listOf(Color(0xFF20242F), Color(0xFF0A0B0F)))
 private val NoCover = Brush.linearGradient(listOf(Color(0xFF343A4A), Color(0xFF1D212B)))
-private const val COVER_FADE_MS = 450
+private const val COVER_FADE_MS = 180
 // Longer titles need more than two lines in the largest size.
 private const val LONG_TITLE = 40
 
@@ -81,7 +81,7 @@ internal fun TvNowPlayingScreen(
         val accent by animateColorAsState(
             cover?.accent ?: MaterialTheme.colorScheme.primary, tween(COVER_FADE_MS), label = "accent"
         )
-        Crossfade(cover?.backdrop, animationSpec = tween(COVER_FADE_MS), label = "backdrop") { backdrop ->
+        Crossfade(cover?.backdrop, animationSpec = tween(if (cover == null) 0 else COVER_FADE_MS), label = "backdrop") { backdrop ->
             if (backdrop != null) {
                 Image(
                     bitmap = backdrop,
@@ -175,14 +175,12 @@ private fun AudioProgress(progress: RaopProgress, modifier: Modifier) {
 @Composable
 internal fun rememberUniformArtwork(artwork: ByteArray?, coverSize: Dp): UniformArtwork? {
     val coverPixels = with(LocalDensity.current) { coverSize.roundToPx() }.coerceAtLeast(1)
+    // Leave composition immediately when the sender clears the previous item's artwork.
+    if (artwork == null || artwork.isEmpty()) return null
     var shown by remember(coverPixels) { mutableStateOf<Pair<ArtworkKey, UniformArtwork>?>(null) }
     LaunchedEffect(artwork, coverPixels) {
         val current = shown
-        shown = if (artwork == null || artwork.isEmpty()) {
-            // The title usually arrives just before its cover. Wait briefly instead of flashing.
-            if (current != null) delay(400)
-            null
-        } else withContext(Dispatchers.Default) {
+        shown = withContext(Dispatchers.Default) {
             val key = artwork.artworkKey()
             if (key == current?.first) current
             else decodeUniformArtwork(artwork, coverPixels)?.let { key to it }
@@ -198,7 +196,7 @@ internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
     Crossfade(
         targetState = cover,
         modifier = Modifier.size(size).shadow(size * 0.07f, shape).clip(shape).background(NoCover),
-        animationSpec = tween(COVER_FADE_MS),
+        animationSpec = tween(if (cover == null) 0 else COVER_FADE_MS),
         label = "cover"
     ) { shown ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
