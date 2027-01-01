@@ -20,6 +20,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -53,6 +55,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.tvplayair.receiver.R
@@ -168,20 +171,27 @@ internal class SeekPreview(
     private val dispatched: MutableState<Boolean> = mutableStateOf(false),
     private val send: (Double) -> Unit = {}
 ) {
-    val positionSec: Double get() = pendingSec.value ?: telemetry.positionSec
+    private fun bounded(position: Double): Double? {
+        val duration = telemetry.durationSec
+        if (!telemetry.canSeek || !duration.isFinite() || duration <= 0 || !position.isFinite()) return null
+        return position.coerceIn(0.0, duration)
+    }
+
+    val positionSec: Double get() = pendingSec.value?.let(::bounded) ?: telemetry.positionSec
 
     fun step(direction: Int, repeatCount: Int) {
-        timelineSeekStep(telemetry, direction, pendingSec.value, repeatCount)?.let(::seekTo)
+        timelineSeekStep(telemetry, direction, positionSec, repeatCount)?.let(::seekTo)
     }
 
     fun seekTo(positionSec: Double) {
-        if (pendingSec.value == positionSec) return
+        val target = bounded(positionSec) ?: return
+        if (pendingSec.value == target) return
         dispatched.value = false
-        pendingSec.value = positionSec
+        pendingSec.value = target
     }
 
     fun commit() {
-        val target = pendingSec.value ?: return
+        val target = pendingSec.value?.let(::bounded) ?: return
         if (dispatched.value) return
         dispatched.value = true
         send(target)
@@ -194,12 +204,13 @@ private fun rememberSeekPreview(playbackId: Long, telemetry: DirectPlaybackTelem
     val pending = remember(playbackId, telemetry.canSeek) { mutableStateOf<Double?>(null) }
     val dispatched = remember(playbackId, telemetry.canSeek) { mutableStateOf(false) }
     val preview = SeekPreview(telemetry, pending, dispatched, onSeekTo)
+    val latestPreview by rememberUpdatedState(preview)
     LaunchedEffect(playbackId, pending.value, dispatched.value) {
         val target = pending.value ?: return@LaunchedEffect
         if (!dispatched.value) {
             // Some remotes lose KeyUp when focus changes.
             delay(300)
-            if (pending.value == target) preview.commit()
+            if (pending.value == target) latestPreview.commit()
         } else {
             delay(1_200)
             if (pending.value == target && dispatched.value) pending.value = null
@@ -243,11 +254,13 @@ private fun VideoLoading(modifier: Modifier, delayMs: Long) {
 private class VideoThumbnail {
     private var cached: Pair<ArtworkKey, ImageBitmap>? = null
     private var pixels = 0
+    private var source = java.lang.ref.WeakReference<ByteArray>(null)
 
     @Composable
     fun image(bytes: ByteArray?): ImageBitmap? {
         if (bytes == null || bytes.isEmpty()) return null
         val side = with(LocalDensity.current) { 60.dp.roundToPx() }
+        if (source.get() === bytes && side == pixels) return cached?.second
         var shown by remember(bytes, side) { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(bytes, side) {
             val key = withContext(Dispatchers.Default) { bytes.artworkKey() }
@@ -260,6 +273,7 @@ private class VideoThumbnail {
                 cached = image?.let { key to it }
                 shown = image
             }
+            source = java.lang.ref.WeakReference<ByteArray>(if (shown != null) bytes else null)
         }
         return shown
     }
@@ -294,7 +308,17 @@ private fun TvVideoControls(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                thumbnail.image(telemetry.artwork)?.let { AlbumCover(it, 60.dp) }
+                val cover = thumbnail.image(telemetry.artwork)
+                if (cover != null) {
+                    AlbumCover(cover, 60.dp)
+                } else {
+                    Box(
+                        Modifier.size(48.dp).background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(painterResource(R.drawable.ic_tv_airplay), null, Modifier.size(28.dp), tint = PanelText)
+                    }
+                }
                 Column(Modifier.weight(1f)) {
                     (telemetry.title ?: stringResource(R.string.video_airplay)).let {
                         Text(
@@ -321,7 +345,9 @@ private fun TvVideoControls(
                 if (telemetry.livePositionSec != null) {
                     Text(
                         stringResource(R.string.video_live),
-                        color = PanelText,
+                        modifier = Modifier.background(Color(0xFF9F2233), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = Color.White,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -388,11 +414,12 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
         val end = size.width - track / 2
         val x = start + (end - start) * progress
         val space = (if (isFocused) 8.dp else 2.dp).toPx() + track / 2
-        val color = if (isFocused) accent else Color.White
+        val color = if (isFocused) Color.White else accent
         if (x + space < end) {
             drawLine(Color.White.copy(alpha = 0.3f), Offset(x + space, y), Offset(end, y), track, StrokeCap.Round)
         }
         if (x - space > start) drawLine(color, Offset(start, y), Offset(x - space, y), track, StrokeCap.Round)
+        if (!isFocused && telemetry.canSeek) drawCircle(accent, 5.dp.toPx(), Offset(x, y))
         if (isFocused) {
             val half = size.height / 2 - 2.dp.toPx()
             drawLine(color, Offset(x, y - half), Offset(x, y + half), 5.dp.toPx(), StrokeCap.Round)

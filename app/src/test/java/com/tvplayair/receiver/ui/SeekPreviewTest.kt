@@ -31,4 +31,29 @@ class SeekPreviewTest {
         preview.commit()
         assertEquals(listOf(120.0, 110.0), sent)
     }
+
+    @Test
+    fun liveWindowShortensBeforeRelease() {
+        val pending = mutableStateOf<Double?>(590.0)
+        val video = DirectPlaybackTelemetry(480.0, 420.0, 1f, true, false, canSeek = true)
+        val sent = mutableListOf<Double>()
+        val preview = SeekPreview(video, pending, send = { sent += it })
+        assertEquals(480.0, preview.positionSec, 0.001)
+        preview.commit()
+        assertEquals(listOf(480.0), sent)
+        preview.step(-1, 0)
+        preview.commit()
+        assertEquals(listOf(480.0, 470.0), sent)
+    }
+
+    @Test
+    fun invalidPositionsAndUnavailableWindowNeverReachPlayer() {
+        val video = DirectPlaybackTelemetry(600.0, 100.0, 1f, true, false, canSeek = true)
+        val sent = mutableListOf<Double>()
+        val preview = SeekPreview(video, mutableStateOf(null), send = { sent += it })
+        preview.seekTo(Double.NaN)
+        preview.commit()
+        SeekPreview(video.copy(durationSec = 0.0), mutableStateOf(20.0), send = { sent += it }).commit()
+        assertEquals(emptyList<Double>(), sent)
+    }
 }
