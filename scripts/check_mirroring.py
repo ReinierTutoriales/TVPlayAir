@@ -414,8 +414,12 @@ def main():
             # A busy emulator loses many of Android's reports about shown pictures, so this judges when the TV sent each
             # picture to the screen. The screenshots prove that they show. The first report includes the start of the sound.
             last = paces.get(part, [])[1:]
-            good = sum(int(pace["sent"]) for pace in last) >= 200 and all(
-                ("60" in part or (int(pace["sent"]) >= 0.9 * int(pace["received"]) and int(pace["sentJitterMs"]) <= 25))
+            total_received = sum(int(pace["received"]) for pace in last)
+            total_sent = sum(int(pace["sent"]) for pace in last)
+            min_window_ratio = 0.85 if "60" in part else 0.9
+            good = total_sent >= 200 and total_sent >= 0.9 * total_received and all(
+                int(pace["sent"]) >= min_window_ratio * int(pace["received"])
+                and int(pace["sentJitterMs"]) <= 25
                 and abs(int(pace.get("sentBehindSoundMs", 999))) <= 100 for pace in last)
             check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last))
     failures = check.report()

@@ -622,12 +622,11 @@ internal class RaopRtspServer(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) return null
-        val shortestSide = minOf(bounds.outWidth, bounds.outHeight)
-        if (shortestSide < 2 * ARTWORK_SIDE && bytes.size <= MAX_ARTWORK_BYTES) return bytes
+        val sampleSize = com.tvplayair.receiver.ui.calculateInSampleSize(bounds.outWidth, bounds.outHeight, ARTWORK_SIDE)
+        if (sampleSize == 1 && bytes.size <= MAX_ARTWORK_BYTES) return bytes
 
         val options = BitmapFactory.Options().apply {
-            inSampleSize = 1
-            while (shortestSide / (inSampleSize * 2) >= ARTWORK_SIDE) inSampleSize *= 2
+            inSampleSize = sampleSize
         }
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         return try {

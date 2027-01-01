@@ -645,8 +645,6 @@ class MirrorDecoder(
                     run.decodingNs = frameClock.decodingNs
                 }
                 val renderTime = picture?.showAtNs?.takeIf { it > nowNs && it - nowNs <= MirrorFrameClock.MAX_WAIT_NS }
-                finish(newest, show = false)
-                newest = -1
                 // The decoder needs a late picture, but the person does not. The newest one is always shown.
                 if (picture != null && skipsLatePicture(
                         nowNs, picture.showAtNs, picture.arrivalNs, run.lastPictureNs,
@@ -655,10 +653,16 @@ class MirrorDecoder(
                 ) {
                     finish(outIndex, show = false)
                 } else if (renderTime == null || run.withoutScreen) {
+                    finish(newest, show = false)
                     run.lastPictureNs = nowNs
                     newest = outIndex
                     newestPtsUs = bufferInfo.presentationTimeUs
                 } else {
+                    if (newest >= 0) {
+                        run.stats.onSent(newestPtsUs, nowNs)
+                        finish(newest, show = true)
+                        newest = -1
+                    }
                     run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
                     run.stats.onSent(bufferInfo.presentationTimeUs, renderTime)
