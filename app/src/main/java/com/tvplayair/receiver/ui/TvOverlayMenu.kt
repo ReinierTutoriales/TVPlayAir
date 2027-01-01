@@ -62,6 +62,7 @@ private val VideoControlsScrim =
 
 @Composable
 fun TvOverlayMenu(
+    playbackId: Long,
     state: TvOverlayState,
     onOpenMenu: () -> Unit,
     onCycleReceiverName: () -> Unit,
@@ -93,7 +94,7 @@ fun TvOverlayMenu(
                     progress = remote?.progress
                 ) {
                     if (interactive) {
-                        val seek = direct?.let { rememberSeekPreview(it, onSeekTo) }
+                        val seek = direct?.let { rememberSeekPreview(playbackId, it, onSeekTo) }
                         if (direct != null && seek != null && direct.hasDuration) PlaybackTimeline(direct, seek)
                         TvPlaybackControls(
                             telemetry = direct,
@@ -122,8 +123,8 @@ fun TvOverlayMenu(
                 }
             }
             state.showingVideoControls -> {
-                state.videoControls?.let { 
-                    TvVideoControls(it, onVideoToggle, onVideoCommand, onSeekTo, onPlaybackInteraction)
+                state.videoControls?.let {
+                    TvVideoControls(playbackId, it, onVideoToggle, onVideoCommand, onSeekTo, onPlaybackInteraction, onOpenMenu)
                 }
             }
             state.showHome && !state.projectionHome -> TvStandbyScreen(
@@ -169,11 +170,10 @@ internal class SeekPreview(
 }
 
 @Composable
-private fun rememberSeekPreview(telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
-    // A new duration means another item. Its position must not inherit a pending seek.
-    // The window of a live video changes its duration all the time.
-    val pending = remember(telemetry.durationSec.takeIf { telemetry.livePositionSec == null }) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(pending.value) {
+private fun rememberSeekPreview(playbackId: Long, telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
+    // Two items can have the same duration. A live window can change length within one item.
+    val pending = remember(playbackId, telemetry.canSeek) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(playbackId, pending.value) {
         val target = pending.value ?: return@LaunchedEffect
         delay(300)
         onSeekTo(target)
@@ -217,13 +217,15 @@ private fun VideoLoading(modifier: Modifier, delayMs: Long) {
 
 @Composable
 private fun TvVideoControls(
+    playbackId: Long,
     telemetry: DirectPlaybackTelemetry,
     onToggle: () -> Unit,
     onRemoteCommand: (DacpCommand) -> Unit,
     onSeekTo: (Double) -> Unit,
-    onInteraction: () -> Unit
+    onInteraction: () -> Unit,
+    onOpenMenu: () -> Unit
 ) {
-    val seek = rememberSeekPreview(telemetry, onSeekTo)
+    val seek = rememberSeekPreview(playbackId, telemetry, onSeekTo)
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) onInteraction()
@@ -275,7 +277,7 @@ private fun TvVideoControls(
                 }
             }
             if (telemetry.hasDuration) PlaybackTimeline(telemetry, seek)
-            TvPlaybackControls(telemetry, onToggle, onRemoteCommand = onRemoteCommand)
+            TvPlaybackControls(telemetry, onToggle, onRemoteCommand = onRemoteCommand, onOpenMenu = onOpenMenu)
         }
     }
 }

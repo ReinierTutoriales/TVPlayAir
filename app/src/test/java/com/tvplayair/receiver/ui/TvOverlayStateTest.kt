@@ -16,6 +16,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvOverlayStateTest {
+    @Test
+    fun delayedPermissionPromptCannotCoverSettingsOrProjectionHome() {
+        val home = TvOverlayState()
+        assertTrue(home.canPromptForAccess)
+        assertFalse(home.copy(visible = true).canPromptForAccess)
+        assertFalse(home.copy(projectionHome = true).canPromptForAccess)
+        assertFalse(home.copy(audioGeneration = 3).canPromptForAccess)
+    }
 
     @Test
     fun autoOpenRequiresCurrentOverlayAccessEvenWhenPreviouslyEnabled() {

@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
     private var directAspectRatio: Double? = null
     private var mirrorAspectRatio: Double? = null
     private var nextMirrorSize: Pair<Int, Int>? = null
-    private var directPlaybackId = 0L
+    private var directPlaybackId by androidx.compose.runtime.mutableLongStateOf(0L)
     private var directStartupTimeout: Runnable? = null
     private var mirrorSurfaceTimeout: Runnable? = null
     private var directRequestedAtMs = 0L
@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingVideoSelect: Pair<Long, Long>? = null
+    private var scanGeneration: Int? = null
     private val hidePlaybackControls = Runnable { dismissPlaybackControls() }
     private val endPlaybackHold = Runnable { releasePlaybackHold() }
     private val remoteUnavailable = Runnable {
@@ -198,7 +199,9 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
             setContent {
                 TvTheme {
                     val audioGeneration = overlayState.audioGeneration
+                    val item = directPlaybackId
                     TvOverlayMenu(
+                        playbackId = item,
                         state = overlayState,
                         onOpenMenu = { setOverlayVisible(true) },
                         onCycleReceiverName = ::cycleReceiverName,
@@ -210,9 +213,13 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                         onToggleAutoStartReceiver = ::toggleAutoStartReceiver,
                         onAdjustAudioOffset = ::adjustAudioOffset,
                         onAudioCommand = { command -> sendAudioCommand(command, audioGeneration) },
-                        onVideoCommand = ::sendVideoCommand,
-                        onVideoToggle = { toggleVideoFromControls(directPlaybackId) },
-                        onSeekTo = ::seekVideoTo,
+                        onVideoCommand = { command ->
+                            if (item == directPlaybackId && overlayState.showingDirectControls) sendVideoCommand(command)
+                        },
+                        onVideoToggle = { toggleVideoFromControls(item) },
+                        onSeekTo = { position ->
+                            if (item == directPlaybackId && overlayState.showingDirectControls) seekVideoTo(position)
+                        },
                         onPlaybackInteraction = ::refreshPlaybackControlsTimeout
                     )
                 }
@@ -516,6 +523,8 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     override fun onPause() {
         mainHandler.removeCallbacks(askForAccess)
+        pendingVideoSelect = null
+        finishAudioScan()
         super.onPause()
     }
 
@@ -613,7 +622,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (inDirectMode) {
                     if (presentationCoordinator.state == PresentationState.DIRECT_ACTIVE) showVideoControls()
                 } else {
-                    sendAudioKey(DacpCommand.BEGIN_FF, event)
+                    startAudioScan(DacpCommand.BEGIN_FF, event)
                 }
                 return true
             }
@@ -621,7 +630,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
                 if (inDirectMode) {
                     if (presentationCoordinator.state == PresentationState.DIRECT_ACTIVE) showVideoControls()
                 } else {
-                    sendAudioKey(DacpCommand.BEGIN_REW, event)
+                    startAudioScan(DacpCommand.BEGIN_REW, event)
                 }
                 return true
             }
@@ -721,11 +730,23 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
         if (event == null || event.repeatCount == 0) sendAudioCommand(command, overlayState.audioGeneration)
     }
 
+    private fun startAudioScan(command: DacpCommand, event: KeyEvent?) {
+        if (event != null && event.repeatCount != 0) return
+        val generation = overlayState.audioGeneration ?: return
+        if (overlayState.hold != null || !overlayState.ownsAudioControl(generation)) return
+        scanGeneration = generation
+        sendAudioCommand(command, generation)
+    }
+
+    private fun finishAudioScan() {
+        val generation = scanGeneration ?: return
+        scanGeneration = null
+        if (overlayState.ownsAudioControl(generation)) sendAudioCommand(DacpCommand.PLAY_RESUME, generation)
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if ((keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) &&
-            !overlayState.visible && !presentationCoordinator.hasDirectPlayback
-        ) {
-            sendAudioCommand(DacpCommand.PLAY_RESUME, overlayState.audioGeneration)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
+            finishAudioScan()
             return true
         }
         val pendingSelect = pendingVideoSelect
@@ -825,7 +846,7 @@ class MainActivity : ComponentActivity(), SurfaceLayerController {
 
     /** Asks once for each access that the receiver needs to work and open without this screen. */
     private fun requestNextAccess() {
-        if (!overlayState.showHome) return
+        if (!overlayState.canPromptForAccess) return
         val prefs = getPreferences(MODE_PRIVATE)
         fun firstRequest(key: String): Boolean {
             if (prefs.getBoolean(key, false)) return false

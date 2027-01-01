@@ -80,6 +80,8 @@ data class TvOverlayState(
     val holdsPicture: Boolean
         get() = hold == PlaybackHold.VIDEO || hold == PlaybackHold.MIRROR
 
+    internal val canPromptForAccess: Boolean get() = showHome && !visible && !projectionHome
+
     val showHome: Boolean
         get() = showStandby && !showingAudio && hold == null
 
