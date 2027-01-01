@@ -37,9 +37,27 @@ internal class MirrorFrameClock(private val audioClockOffsetNs: () -> Long) {
     private var lastPtsNs = 0L
     private var interrupted = false
 
+    private var extraLeadNs = 0L
+    private var earlyFrames = 0
+
+    // A fast decode can hide intermittent scheduling stalls. Allow up to two more
+    // frames at 60 Hz, then return to the normal buffer once output is early again.
+    fun onOutputTiming(showAtNs: Long, nowNs: Long) {
+        val remaining = showAtNs - nowNs
+        if (remaining < 0) {
+            earlyFrames = 0
+            extraLeadNs = (extraLeadNs + 4 * MS).coerceAtMost(32 * MS)
+        } else if (remaining >= 16 * MS && extraLeadNs > 0) {
+            if (++earlyFrames >= 60) {
+                extraLeadNs -= 4 * MS
+                earlyFrames = 0
+            }
+        } else earlyFrames = 0
+    }
+
     /** How long before its moment a picture has to reach the decoder. */
     val leadNs: Long
-        get() = decodingNs + DECODER_MARGIN_NS
+        get() = decodingNs + DECODER_MARGIN_NS + extraLeadNs
 
     val decodingNs: Long
         get() = decoding.value ?: 0L

@@ -642,6 +642,7 @@ class MirrorDecoder(
                 val nowNs = System.nanoTime()
                 if (picture != null) {
                     frameClock.onDecoded(nowNs - picture.queuedNs, nowNs)
+                    if (!run.withoutScreen) picture.showAtNs?.let { frameClock.onOutputTiming(it, nowNs) }
                     run.decodingNs = frameClock.decodingNs
                 }
                 val renderTime = picture?.showAtNs?.takeIf { it > nowNs && it - nowNs <= MirrorFrameClock.MAX_WAIT_NS }
