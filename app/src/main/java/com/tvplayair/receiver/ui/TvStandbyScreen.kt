@@ -26,6 +26,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -94,7 +95,8 @@ internal fun TvStandbyScreen(
                 Text(
                     text = state.receiverName,
                     modifier = Modifier.padding(top = 24.dp),
-                    style = MaterialTheme.typography.displayMedium,
+                    style = if (state.receiverName.length > 25) MaterialTheme.typography.displaySmall
+                    else MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 2,
@@ -109,20 +111,32 @@ internal fun TvStandbyScreen(
                 )
                 Text(
                     text = state.network ?: stringResource(R.string.standby_no_network),
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.72f)
                 )
             }
             Box(
-                modifier = Modifier.size(200.dp).background(scheme.primaryContainer, CookieShape),
+                modifier = Modifier.size(208.dp).drawWithCache {
+                    val radius = size.minDimension / 2
+                    val line = Stroke(1.dp.toPx())
+                    onDrawBehind {
+                        drawCircle(scheme.primary.copy(alpha = 0.08f), radius * 1.36f, style = line)
+                        drawCircle(scheme.primary.copy(alpha = 0.16f), radius * 1.12f, style = line)
+                        drawCircle(scheme.primary.copy(alpha = 0.25f), radius * 0.89f, style = line)
+                    }
+                }.padding(30.dp).background(
+                    Brush.linearGradient(listOf(Color(0xFF407BE4), scheme.primaryContainer)), CookieShape
+                ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painterResource(R.drawable.ic_tv_airplay),
                     contentDescription = null,
-                    modifier = Modifier.size(88.dp),
-                    tint = scheme.onPrimaryContainer
+                    modifier = Modifier.size(80.dp),
+                    tint = Color.White
                 )
             }
         }

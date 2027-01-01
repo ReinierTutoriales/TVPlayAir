@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,6 +64,9 @@ import kotlinx.coroutines.withContext
 
 private val SecondaryText = Color.White.copy(alpha = 0.78f)
 private val NoCoverBackdrop = Brush.verticalGradient(listOf(Color(0xFF20242F), Color(0xFF0A0B0F)))
+private val AlbumShade = Brush.horizontalGradient(
+    listOf(Color.Transparent, Color(0x66050912), Color(0xAC050912))
+)
 private val NoCover = Brush.linearGradient(listOf(Color(0xFF343A4A), Color(0xFF1D212B)))
 private const val COVER_FADE_MS = 180
 // Longer titles need more than two lines in the largest size.
@@ -94,9 +99,7 @@ internal fun TvNowPlayingScreen(
                 )
             }
         }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
-            listOf(Color.Transparent, Color(0x66050912), Color(0xAC050912))
-        )))
+        Box(Modifier.fillMaxSize().background(AlbumShade))
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = maxWidth * 0.07f, vertical = maxHeight * 0.06f),
             horizontalArrangement = Arrangement.spacedBy(maxWidth * 0.05f),
@@ -119,14 +122,14 @@ internal fun TvNowPlayingScreen(
                         else MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     artist?.takeIf { title != null }?.let {
                         Text(
                             text = it,
                             modifier = Modifier.padding(top = 8.dp),
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = accent,
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -217,7 +220,15 @@ internal fun AlbumCover(cover: ImageBitmap?, size: Dp) {
                 Icon(
                     painterResource(R.drawable.ic_tv_audio),
                     contentDescription = null,
-                    modifier = Modifier.size(size * 0.24f),
+                    modifier = Modifier.size(size * 0.26f).drawBehind {
+                        val radius = this.size.minDimension
+                        drawCircle(Color(0xFF181B22), radius * 1.65f)
+                        val groove = Stroke(1.dp.toPx())
+                        repeat(8) {
+                            drawCircle(Color.White.copy(alpha = 0.085f), radius * (0.91f + it * 0.09f), style = groove)
+                        }
+                        drawCircle(Color(0xFF39485F), radius * 0.72f)
+                    },
                     tint = SecondaryText
                 )
                 return@Box
@@ -270,8 +281,8 @@ internal fun TvMediaControl(
         modifier = modifier.size(width, height).semantics { contentDescription = label },
         shape = IconButtonDefaults.shape(shape),
         colors = IconButtonDefaults.colors(
-            containerColor = if (primary) Color.White else Color.Transparent,
-            contentColor = if (primary) OnAccent else Color.White,
+            containerColor = if (primary) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+            contentColor = Color.White,
             focusedContainerColor = LocalAccent.current,
             focusedContentColor = OnAccent,
             pressedContainerColor = LocalAccent.current,
