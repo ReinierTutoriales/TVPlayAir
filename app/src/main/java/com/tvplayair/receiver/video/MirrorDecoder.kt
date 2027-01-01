@@ -82,6 +82,15 @@ class MirrorDecoder(
         @Volatile var decodingNs = 0L
     }
 
+    private fun logPace(run: DecodeRun, report: MirrorReport) {
+        Log.i(PLAYBACK_DIAGNOSTICS_TAG,
+            "route=mirror_decoder generation=${run.stream.generation} event=pace received=${report.received} " +
+                "shown=${report.shown} fps=${report.fps} mbps=${"%.1f".format(Locale.ROOT, report.megabits)} " +
+                "jitterMs=${report.jitterMs} pauseMs=${report.pauseMs} behindSoundMs=${report.behindSoundMs} " +
+                "sent=${report.sent} sentJitterMs=${report.sentJitterMs} sentBehindSoundMs=${report.sentBehindSoundMs} " +
+                "decodingMs=${run.decodingNs / 1_000_000L}")
+    }
+
     private var requestedConfig = StreamConfig(MirrorVideoConfig(), 0, byteArrayOf())
     private var workerConfig: StreamConfig? = null
     private val frameGate = MirrorFrameGate()
@@ -122,6 +131,8 @@ class MirrorDecoder(
         decoderExecutor.execute {
             try {
                 if (run.running.get()) {
+                    // This executor only drains video. Keep it ahead of background work during bursts.
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE) }
                     if (workerConfig !== run.stream) {
                         frameGate.clearAll()
                         if (run.stream.csd.isNotEmpty()) frameGate.onCodecConfig(run.stream.csd)
@@ -257,12 +268,7 @@ class MirrorDecoder(
                         ) {
                             run.reportsLost = false
                             run.stats.onShown(ptsUs, shownNs)?.let { report ->
-                                Log.i(PLAYBACK_DIAGNOSTICS_TAG,
-                                    "route=mirror_decoder generation=$generation event=pace received=${report.received} " +
-                                        "shown=${report.shown} fps=${report.fps} mbps=${"%.1f".format(Locale.ROOT, report.megabits)} " +
-                                        "jitterMs=${report.jitterMs} pauseMs=${report.pauseMs} behindSoundMs=${report.behindSoundMs} " +
-                                        "sent=${report.sent} sentJitterMs=${report.sentJitterMs} sentBehindSoundMs=${report.sentBehindSoundMs} " +
-                                        "decodingMs=${run.decodingNs / 1_000_000L}")
+                                logPace(run, report)
                                 onReport(report.summary(cfg, codecName))
                             }
                             onFirstPicture(run, codecName, startedMs)
@@ -660,13 +666,13 @@ class MirrorDecoder(
                     newestPtsUs = bufferInfo.presentationTimeUs
                 } else {
                     if (newest >= 0) {
-                        run.stats.onSent(newestPtsUs, nowNs)
+                        run.stats.onSent(newestPtsUs, nowNs)?.let { logPace(run, it) }
                         finish(newest, show = true)
                         newest = -1
                     }
                     run.lastPictureNs = nowNs
                     activeCodec.releaseOutputBuffer(outIndex, renderTime)
-                    run.stats.onSent(bufferInfo.presentationTimeUs, renderTime)
+                    run.stats.onSent(bufferInfo.presentationTimeUs, renderTime)?.let { logPace(run, it) }
                     outputWatchdog.onOutputReleased()
                     confirmWithoutReport(run, activeCodec, outputWatchdog)
                 }
@@ -696,7 +702,7 @@ class MirrorDecoder(
             }
         }
         if (!run.withoutScreen) {
-            if (newest >= 0) run.stats.onSent(newestPtsUs, System.nanoTime())
+            if (newest >= 0) run.stats.onSent(newestPtsUs, System.nanoTime())?.let { logPace(run, it) }
             finish(newest, show = true)
         } else if (newest >= 0) {
             finish(run.heldOutput, show = false)

@@ -33,6 +33,7 @@ internal data class MirrorReport(
 
 /** Compares when the pictures appear on the TV with when the phone took them. */
 internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
+    private var firstSentNs = 0L
     private var startedNs = 0L
     private var received = 0
     private var bytes = 0L
@@ -52,14 +53,17 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     }
 
     @Synchronized
-    fun onSent(ptsUs: Long, showAtNs: Long) {
-        // Some devices stop reporting displayed frames while the decoder keeps sending.
-        // Discard the incomplete window instead of growing lists for the whole session.
-        if (sentOffsetsNs.size >= MAX_SENT_SAMPLES) reset()
+    fun onSent(ptsUs: Long, showAtNs: Long): MirrorReport? {
+        if (firstSentNs == 0L) firstSentNs = showAtNs
         val offsetNs = showAtNs - ptsUs * 1_000L
         sentOffsetsNs.lastOrNull()?.let { sentErrorsMs += (offsetNs - it) / 1_000_000L }
         sentOffsetsNs += offsetNs
         readSound(showAtNs)
+        // A delayed Android callback must not swallow a whole window of sent frames.
+        val start = if (startedNs == 0L) firstSentNs else startedNs
+        val elapsed = showAtNs - start
+        if (elapsed < PERIOD_NS + 1_000_000_000L && sentOffsetsNs.size < MAX_SENT_SAMPLES) return null
+        return report(showAtNs, elapsed.coerceAtLeast(1L))
     }
 
     /** The clock of the sound jumps for a moment when Android is busy, so one reading says little. */
@@ -81,6 +85,10 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
         readSound(shownNs)
         val periodNs = shownNs - startedNs
         if (periodNs < PERIOD_NS) return null
+        return report(shownNs, periodNs)
+    }
+
+    private fun report(endNs: Long, periodNs: Long): MirrorReport {
         fun middle(offsets: List<Long>): Long? = offsets.sorted().getOrNull(offsets.size / 2)
         val sound = middle(soundOffsetsNs)
         fun behindSoundMs(offsets: List<Long>): Int? =
@@ -98,7 +106,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
             sentJitterMs = jitterMs(sentErrorsMs),
             sentBehindSoundMs = behindSoundMs(sentOffsetsNs)
         )
-        startWindow(shownNs)
+        startWindow(endNs)
         return report
     }
 
@@ -113,6 +121,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     }
 
     private fun startWindow(startNs: Long) {
+        firstSentNs = 0L
         startedNs = startNs
         received = 0
         bytes = 0L
