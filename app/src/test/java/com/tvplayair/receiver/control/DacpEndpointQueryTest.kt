@@ -76,6 +76,18 @@ class DacpEndpointQueryTest {
     }
 
     @Test
+    fun comparesIdentifiersIndependentlyOfDefaultLocale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            assertTrue(isSameDacpService("iTunes_Ctrl_00ab12", "ITUNES_CTRL_AB12"))
+            assertTrue(isSameDacpService("iTunes_Ctrl_1234ABCD", "iTunes_Ctrl_001234abcd"))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
     fun asksTheSenderDirectly() {
         val loopback = InetAddress.getLoopbackAddress()
         DatagramSocket(0, loopback).use { sender ->

@@ -35,13 +35,15 @@ internal class RaopRtspServer(
     private val mirrorReceiver: AirPlayMirrorStreamReceiver? = null,
     private val connectionCrypto: () -> AirPlayConnectionCrypto,
     private val sharedGenerationId: AtomicInteger = AtomicInteger(1),
-    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> Unit)? = null,
+    private val httpConnectionHandler: ((Socket, BufferedInputStream, AirPlayConnectionCrypto, String) -> String?)? = null,
     onPcm: (peak: Int, durationMs: Double) -> Unit = { _, _ -> },
     private val onAudioDescribed: () -> Unit = {},
     private val onAudioSession: (ofMirroring: Boolean) -> Unit = {},
     private val onAudioStopped: () -> Unit = {},
     private val onAudioFlush: () -> Unit = {}
 ) {
+    internal data class ConnectionStep(val httpHandoffHeader: String?, val endReason: String)
+
     companion object {
         private const val ARTWORK_SIDE = 1_080
         private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
@@ -65,7 +67,9 @@ internal class RaopRtspServer(
             "/playback-info",
             "/setProperty",
             "/getProperty",
-            "/fp-setup2"
+            "/fp-setup2",
+            "/feedback",
+            "/audioMode"
         )
 
         fun isDirectVideoControlRequest(firstLine: String): Boolean {
@@ -110,8 +114,12 @@ internal class RaopRtspServer(
     private val activeSockets = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private val controlSockets = java.util.concurrent.ConcurrentHashMap<AirPlayConnectionCrypto, Socket>()
     private val timingAndEventServers = AirPlayTimingAndEventServers { peer ->
-        activeSockets.any { !it.isClosed && it.inetAddress == peer }
+        hasActiveControlSocket(peer)
     }
+
+    internal fun hasActiveControlSocket(peer: InetAddress): Boolean =
+        controlSockets.values.any { !it.isClosed && it.inetAddress == peer } ||
+            activeSockets.any { !it.isClosed && it.inetAddress == peer }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -190,7 +198,28 @@ internal class RaopRtspServer(
         try {
             client.use { socket ->
                 connectionCrypto().use { crypto ->
-                    handleConnection(socket, BufferedInputStream(socket.getInputStream()), crypto)
+                    val input = BufferedInputStream(socket.getInputStream())
+                    var nextHeader: String? = null
+                    var modeIsHttp = false
+                    var endReason = "rtsp_server_stopped"
+                    try {
+                        while (running.get()) {
+                            if (modeIsHttp) {
+                                val delegate = httpConnectionHandler ?: break
+                                nextHeader = delegate(socket, input, crypto, nextHeader ?: break)
+                                if (nextHeader == null) break
+                                modeIsHttp = false
+                            } else {
+                                val step = handleConnectionStep(socket, input, crypto, nextHeader)
+                                endReason = step.endReason
+                                nextHeader = step.httpHandoffHeader
+                                if (nextHeader == null) break
+                                modeIsHttp = true
+                            }
+                        }
+                    } finally {
+                        finishControlSession(crypto, endReason)
+                    }
                 }
             }
         } finally {
@@ -198,12 +227,12 @@ internal class RaopRtspServer(
         }
     }
 
-    internal fun handleConnection(
+    internal fun handleConnectionStep(
         socket: Socket,
         input: BufferedInputStream,
         crypto: AirPlayConnectionCrypto,
         firstHeader: String? = null
-    ) {
+    ): ConnectionStep {
         val peer = socket.inetAddress?.hostAddress ?: "unknown"
         val source = crypto
         var endReason = "rtsp_server_stopped"
@@ -228,32 +257,29 @@ internal class RaopRtspServer(
                 pendingHeader = null
 
                 val firstLine = headerText.substringBefore("\r\n")
-                val httpDelegate = httpConnectionHandler
-                if (httpDelegate != null &&
+                if (httpConnectionHandler != null &&
                     (!RtspMessageParser.isRtspRequestLine(firstLine) ||
                         isDirectVideoControlRequest(firstLine))
                 ) {
-                    endReason = "rtsp_http_handoff"
-                    httpDelegate.invoke(socket, input, crypto, headerText)
-                    return
+                    return ConnectionStep(headerText, "rtsp_http_handoff")
                 }
 
                 val preliminary = RtspMessageParser.parseRequest(headerText) ?: run {
                     endReason = "rtsp_invalid_request"
-                    return
+                    return ConnectionStep(null, endReason)
                 }
                 val lengthHeader = preliminary.header("content-length")
                 val contentLength = if (lengthHeader == null) 0 else {
                     lengthHeader.toIntOrNull()?.takeIf { it in 0..MAX_DRAIN_BODY_BYTES } ?: run {
                         endReason = "rtsp_invalid_length"
-                        return
+                        return ConnectionStep(null, endReason)
                     }
                 }
                 val body = if (contentLength <= MAX_BUFFERED_BODY_BYTES) {
                     readExact(input, contentLength).also {
                         if (it.size != contentLength) {
                             endReason = "rtsp_incomplete_body"
-                            return
+                            return ConnectionStep(null, endReason)
                         }
                     }
                 } else {
@@ -269,17 +295,6 @@ internal class RaopRtspServer(
                     "<- $peer ${request.method} ${request.uri} " +
                         "(cseq=${request.cseq()} ct=${request.header("content-type").orEmpty()} len=${body.size})"
                 )
-
-                val dacpId = request.header("dacp-id").orEmpty()
-                val activeRemote = request.header("active-remote").orEmpty()
-                val userAgent = request.header("user-agent").orEmpty().ifBlank { "Apple Device" }
-                if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
-                    synchronized(nowPlaying) {
-                        if (mirrorReceiver?.allowsAudio(source) != false) {
-                            listener.onClientConnected(userAgent, dacpId, activeRemote, socket.inetAddress)
-                        }
-                    }
-                }
 
                 if (!dispatchRtsp(request, output, source, socket.inetAddress)) {
                     endReason = "rtsp_teardown"
@@ -297,10 +312,13 @@ internal class RaopRtspServer(
             // One malformed request must not take down the whole :session process.
             endReason = "rtsp_internal_error"
             Log.e(TAG, "RTSP connection failed for $peer", error)
-        } finally {
-            controlSockets.remove(source)
-            endControlSession(source, endReason)
         }
+        return ConnectionStep(null, endReason)
+    }
+
+    internal fun finishControlSession(source: AirPlayConnectionCrypto, reason: String) {
+        controlSockets.remove(source)
+        endControlSession(source, reason)
     }
 
     /** Its reader then ends the media of this sender. */
@@ -577,7 +595,7 @@ internal class RaopRtspServer(
         }
         Log.i(TAG, "RAOP UDP ready generation=$generation audio=${audioReceiver.localAudioPort} " +
             "control=${audioReceiver.localControlPort}")
-        onAudioSession(mirrorReceiver?.activeOwner() === source)
+        onAudioSession(mirrorReceiver?.isMirrorAudio(source) == true)
         nowPlaying.activate(source, remoteFor(request, peer)) {
             listener.onAudioStreamStarted(generation)
         }
@@ -706,7 +724,7 @@ internal class RaopRtspServer(
             val ecdhSecret = source.pairing.sharedSecret
             val key16 = source.fairplayAesKey ?: ecdhSecret?.takeIf { it.size >= 16 }?.copyOfRange(0, 16)
             if (key16 != null && connId != 0L) {
-                nowPlaying.withOwner(source) { onAudioSession(true) }
+                if (nowPlaying.hasCompanionAudioFor(source)) onAudioSession(true)
                 mirrorReceiver?.configureStreamCipherCandidates(source, key16, ecdhSecret, connId)
                 if (nowPlaying.retireAudioForMirror(source)) stopAudioStream()
                 Log.i(TAG, "Configured mirror AES-CTR stream cipher candidates (connId=$connId hasEcdh=${ecdhSecret != null})")

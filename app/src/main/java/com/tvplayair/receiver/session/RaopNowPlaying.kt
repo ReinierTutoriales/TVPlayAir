@@ -285,6 +285,10 @@ internal class RaopNowPlayingSession(
     }
 
     @Synchronized
+    fun hasCompanionAudioFor(mirrorSource: AirPlayConnectionCrypto): Boolean =
+        owner?.let { canUseRaopDuringMirroring(mirrorSource, it) } == true
+
+    @Synchronized
     fun retireAudioForMirror(mirrorSource: AirPlayConnectionCrypto): Boolean {
         val active = owner ?: return false
         if (canUseRaopDuringMirroring(mirrorSource, active)) return false

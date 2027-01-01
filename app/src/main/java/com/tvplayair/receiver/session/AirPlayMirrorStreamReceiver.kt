@@ -187,6 +187,8 @@ class AirPlayMirrorStreamReceiver(
 
     /** The connection of [activeSetup] ended without a goodbye. The sender may open it again. */
     private var reopenable: CipherSetup? = null
+    /** A mirror generation closed for [pendingSetup] that has not yet been replaced by a new config. */
+    private var displacedGeneration = 0
 
     private data class CipherSetup(
         val owner: AirPlayConnectionCrypto,
@@ -254,12 +256,22 @@ class AirPlayMirrorStreamReceiver(
         if (existing != null && existing.owner === setup.owner && existing.connectionId == setup.connectionId) {
             return@synchronized
         }
+        if (displacedGeneration == 0) {
+            displacedGeneration = activeSetup?.picture?.generation?.takeIf { it != 0 }
+                ?: reopenable?.picture?.generation?.takeIf { it != 0 }
+                ?: 0
+        }
         pendingSetup = setup
         closeActiveStream("new_setup")
     }
 
     internal fun allowsAudio(source: AirPlayConnectionCrypto): Boolean = synchronized(streamLock) {
         val owner = pendingSetup?.owner ?: activeSetup?.owner?.takeIf { activeClient?.isClosed == false }
+        canUseRaopDuringMirroring(owner, source)
+    }
+
+    internal fun isMirrorAudio(source: AirPlayConnectionCrypto): Boolean = synchronized(streamLock) {
+        val owner = (pendingSetup ?: activeSetup ?: reopenable)?.owner ?: return@synchronized false
         canUseRaopDuringMirroring(owner, source)
     }
 
@@ -270,14 +282,26 @@ class AirPlayMirrorStreamReceiver(
     }
 
     internal fun closeStreamForOwner(owner: AirPlayConnectionCrypto, reason: String) {
-        synchronized(streamLock) {
-            if (pendingSetup?.owner === owner) pendingSetup = null
+        var abandonedDisplaced = 0
+        val reopenGen = synchronized(streamLock) {
+            if (pendingSetup?.owner === owner) {
+                pendingSetup = null
+                if (activeSetup == null && reopenable == null && displacedGeneration != 0) {
+                    abandonedDisplaced = displacedGeneration
+                    displacedGeneration = 0
+                }
+            }
             if (activeSetup?.owner === owner) {
                 Log.i(TAG, "Closing mirror TCP stream after its RTSP control ended")
                 closeActiveStream(reason, handoff = false)
             }
             reopenable?.takeIf { it.owner === owner }?.picture?.generation
-        }?.let(::endReopenable)
+        }
+        reopenGen?.let(::endReopenable)
+        if (abandonedDisplaced != 0 && running.get()) {
+            stream.release(abandonedDisplaced)
+            onStreamEnded(abandonedDisplaced)
+        }
     }
 
     @Synchronized
@@ -323,6 +347,7 @@ class AirPlayMirrorStreamReceiver(
         synchronized(streamLock) {
             pendingSetup = null
             reopenable = null
+            displacedGeneration = 0
         }
     }
 
@@ -374,19 +399,25 @@ class AirPlayMirrorStreamReceiver(
                     runCatching { client.close() }
                     return
                 }
-                activeClient = client
-                activeCloseReason = null
-                activeCloseIsHandoff = false
-                activeTrace = trace
-                (pendingSetup ?: reopenable).also {
-                    activeSetup = it
+                val candidate = pendingSetup ?: reopenable
+                if (candidate == null) {
+                    Log.w(TAG, "Rejected unsolicited mirror TCP connection without active setup")
+                    runCatching { client.close() }
+                    null
+                } else {
+                    activeClient = client
+                    activeCloseReason = null
+                    activeCloseIsHandoff = false
+                    activeTrace = trace
+                    activeSetup = candidate
                     pendingSetup = null
                     reopenable = null
+                    candidate
                 }
-            }
-            val picture = setup?.picture ?: PictureState()
+            } ?: continue
+            val picture = setup.picture
             try {
-                handleMirrorClient(client, setup?.state ?: CipherState(null, emptyList()), picture, trace)
+                handleMirrorClient(client, setup.state, picture, trace)
             } catch (_: SocketTimeoutException) {
                 trace.reason = "read_timeout"
             } catch (error: IOException) {
@@ -396,28 +427,38 @@ class AirPlayMirrorStreamReceiver(
                 Log.e(TAG, "Mirror connection failed", error)
                 trace.reason = error.javaClass.simpleName
             } finally {
-                val (reason, ended) = synchronized(streamLock) {
+                val (reason, endedGen) = synchronized(streamLock) {
                     val isCurrent = activeClient === client
                     val closedHere = activeCloseReason != null || trace.reason == NO_DECODER
                     val reason = if (isCurrent) activeCloseReason ?: trace.reason else trace.reason
                     val notify = shouldNotifyStreamEnded(
                         picture.generation, isCurrent, activeCloseIsHandoff, running.get()
                     )
-                    val mayReopen = notify && !closedHere && setup != null && pendingSetup == null
+                    val mayReopen = notify && !closedHere && pendingSetup == null
+                    var ended = 0
                     if (isCurrent) {
                         if (mayReopen) reopenable = setup
                         activeClient = null
                         activeSetup = null
                         activeCloseReason = null
                         activeTrace = null
+                        if (notify && !mayReopen) {
+                            ended = picture.generation
+                        } else if (picture.generation == 0 && pendingSetup == null &&
+                            reopenable == null && displacedGeneration != 0 && running.get()
+                        ) {
+                            ended = displacedGeneration
+                            displacedGeneration = 0
+                        }
                     }
                     if (!mayReopen) stream.release(picture.generation)
-                    reason to (notify && !mayReopen)
+                    if (ended != 0 && ended != picture.generation) stream.release(ended)
+                    reason to ended
                 }
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_transport generation=${picture.generation} event=closed reason=$reason " +
                         "packets=${trace.packets} elapsedMs=${SystemClock.elapsedRealtime() - trace.startedMs}")
-                if (ended) onStreamEnded(picture.generation)
+                if (endedGen != 0) onStreamEnded(endedGen)
             }
         }
     }
@@ -514,6 +555,7 @@ class AirPlayMirrorStreamReceiver(
         picture.height = height
         picture.config = codecConfig
         picture.generation = videoGeneration.incrementAndGet()
+        synchronized(streamLock) { displacedGeneration = 0 }
         stream.clear()
         // Publish codec setup even if the frame ring is full or the mirror is suspended.
         Log.i(PLAYBACK_DIAGNOSTICS_TAG,

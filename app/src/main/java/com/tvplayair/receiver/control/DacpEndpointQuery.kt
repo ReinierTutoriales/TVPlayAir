@@ -133,7 +133,7 @@ internal object DacpEndpointQuery {
 
 /** Senders write the same hexadecimal identifier with or without its leading zeros. */
 internal fun isSameDacpService(found: String, expected: String): Boolean {
-    fun normalized(name: String) = name.uppercase().let {
+    fun normalized(name: String) = name.uppercase(java.util.Locale.ROOT).let {
         val prefix = "ITUNES_CTRL_"
         if (it.startsWith(prefix)) prefix + it.removePrefix(prefix).trimStart('0') else it
     }

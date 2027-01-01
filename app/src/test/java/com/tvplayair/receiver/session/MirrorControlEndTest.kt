@@ -38,4 +38,30 @@ class MirrorControlEndTest {
         assertFalse(mirror.allowsAudio(oldOwner))
         assertTrue(mirror.allowsAudio(replacement))
     }
+
+    @Test
+    fun companionAudioOnSeparateSocketMatchesMirrorBySessionId() {
+        val mirror = AirPlayMirrorStreamReceiver({ _, _, _, _, _, _, _ -> }, {})
+        val videoControl = AirPlayConnectionCrypto { ByteArray(32) }.apply { mediaSessionId = "session-a" }
+        val companionAudio = AirPlayConnectionCrypto { ByteArray(32) }.apply { mediaSessionId = "session-a" }
+        val otherAudio = AirPlayConnectionCrypto { ByteArray(32) }.apply { mediaSessionId = "session-b" }
+
+        mirror.configureStreamCipherCandidates(videoControl, ByteArray(16), null, 10L)
+        assertTrue(mirror.isMirrorAudio(videoControl))
+        assertTrue(mirror.isMirrorAudio(companionAudio))
+        assertFalse(mirror.isMirrorAudio(otherAudio))
+
+        val nowPlaying = RaopNowPlayingSession(nowMs = { 1_000L }) {}
+        nowPlaying.activate(companionAudio, null) {}
+        assertTrue(nowPlaying.hasCompanionAudioFor(videoControl))
+        assertFalse(nowPlaying.hasCompanionAudioFor(otherAudio))
+    }
+
+    @Test
+    fun directVideoControlPathsIncludeFeedbackAndAudioMode() {
+        assertTrue(RaopRtspServer.isDirectVideoControlRequest("POST /feedback HTTP/1.1"))
+        assertTrue(RaopRtspServer.isDirectVideoControlRequest("POST /audioMode HTTP/1.1"))
+        assertTrue(RaopRtspServer.isDirectVideoControlRequest("POST /play HTTP/1.1"))
+        assertFalse(RaopRtspServer.isDirectVideoControlRequest("SETUP rtsp://10.0.0.2/1 RTSP/1.0"))
+    }
 }
