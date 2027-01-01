@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,15 +59,16 @@ internal fun TvStandbyScreen(
     val nameCard = remember { FocusRequester() }
     val accessCard = remember { FocusRequester() }
     val settingsCard = remember { FocusRequester() }
-    val lastCard = remember { androidx.compose.runtime.mutableStateOf<FocusRequester?>(null) }
+    val lastCard = remember { mutableStateOf<FocusRequester?>(null) }
+    // Capture the target before Android auto-focuses the first available card during layout.
+    val target = remember(interactive) {
+        lastCard.value ?: if (state.overlayAccessGranted) settingsCard else accessCard
+    }
     fun Modifier.cardFocus(card: FocusRequester) = focusRequester(card).onFocusChanged {
-        if (it.isFocused) lastCard.value = card
+        if (interactive && it.isFocused) lastCard.value = card
     }
     LaunchedEffect(interactive) {
-        if (interactive) {
-            val initial = if (state.overlayAccessGranted) settingsCard else accessCard
-            (lastCard.value ?: initial).requestFocus()
-        }
+        if (interactive) target.requestFocus()
     }
     val scheme = MaterialTheme.colorScheme
     Column(
