@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
@@ -215,7 +214,7 @@ private fun StandbyCard(
         onClick = onClick,
         // Behind the settings panel the cards must not take the focus.
         modifier = modifier.focusProperties { canFocus = interactive },
-        shape = CardDefaults.shape(RoundedCornerShape(28.dp)),
+        shape = CardDefaults.shape(RoundedCornerShape(22.dp)),
         colors = CardDefaults.colors(
             containerColor = scheme.surfaceVariant,
             contentColor = scheme.onSurface,
@@ -224,17 +223,12 @@ private fun StandbyCard(
             pressedContainerColor = scheme.primary,
             pressedContentColor = scheme.onPrimary
         ),
-        scale = CardDefaults.scale(focusedScale = 1.05f),
-        border = CardDefaults.border(focusedBorder = Border.None),
-        glow = CardDefaults.glow(focusedGlow = Glow(scheme.primary.copy(alpha = 0.35f), 16.dp))
+        scale = CardDefaults.scale(focusedScale = 1.035f),
+        border = CardDefaults.border(focusedBorder = Border.None)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconBadge(icon, iconContainer, iconColor, 52.dp)
-            Column(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+            IconBadge(icon, iconContainer, iconColor, 40.dp)
+            Column(Modifier.padding(top = 12.dp)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,

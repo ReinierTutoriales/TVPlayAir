@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -88,20 +90,31 @@ internal fun TvNowPlayingScreen(
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High
+                    filterQuality = FilterQuality.Low
                 )
             }
         }
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+            listOf(Color.Transparent, Color(0x66050912), Color(0xAC050912))
+        )))
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = maxWidth * 0.07f, vertical = maxHeight * 0.06f),
             horizontalArrangement = Arrangement.spacedBy(maxWidth * 0.05f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AlbumCover(cover, coverSize)
+            AlbumCover(cover?.image, coverSize)
             CompositionLocalProvider(LocalAccent provides accent) {
                 Column(Modifier.weight(1f)) {
+                    if (title != null || artist != null || album != null) Row(
+                        Modifier.padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(painterResource(R.drawable.ic_tv_airplay), null, Modifier.size(18.dp), tint = accent)
+                        Text(stringResource(R.string.audio_airplay), color = accent, style = MaterialTheme.typography.labelLarge)
+                    }
                     Text(
-                        text = title ?: stringResource(R.string.audio_airplay),
+                        text = title ?: artist ?: album ?: stringResource(R.string.audio_airplay),
                         style = if ((title?.length ?: 0) > LONG_TITLE) MaterialTheme.typography.headlineMedium
                         else MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
@@ -109,7 +122,7 @@ internal fun TvNowPlayingScreen(
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
-                    artist?.let {
+                    artist?.takeIf { title != null }?.let {
                         Text(
                             text = it,
                             modifier = Modifier.padding(top = 8.dp),
@@ -119,7 +132,7 @@ internal fun TvNowPlayingScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    album?.takeIf { it != title && it != artist }?.let {
+                    album?.takeIf { (title != null || artist != null) && it != title && it != artist }?.let {
                         Text(
                             text = it,
                             modifier = Modifier.padding(top = 4.dp),
@@ -190,12 +203,12 @@ internal fun rememberUniformArtwork(artwork: ByteArray?, coverSize: Dp): Uniform
 }
 
 @Composable
-internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
+internal fun AlbumCover(cover: ImageBitmap?, size: Dp) {
     val shape = RoundedCornerShape(size * 0.08f)
     val coverPixels = with(LocalDensity.current) { size.toPx() }
     Crossfade(
         targetState = cover,
-        modifier = Modifier.size(size).shadow(size * 0.07f, shape).clip(shape).background(NoCover),
+        modifier = Modifier.size(size).shadow(size * 0.035f, shape).border(1.dp, Color.White.copy(alpha = 0.15f), shape).clip(shape).background(NoCover),
         animationSpec = tween(if (cover == null) 0 else COVER_FADE_MS),
         label = "cover"
     ) { shown ->
@@ -210,13 +223,13 @@ internal fun AlbumCover(cover: UniformArtwork?, size: Dp) {
                 return@Box
             }
             // Web pages often send a small icon. Filling the cover with it would look broken.
-            val fraction = (shown.image.width * MAX_COVER_UPSCALE / coverPixels).coerceAtMost(1f)
+            val fraction = (shown.width * MAX_COVER_UPSCALE / coverPixels).coerceAtMost(1f)
             Image(
-                bitmap = shown.image,
+                bitmap = shown,
                 contentDescription = null,
                 modifier = if (fraction < 1f) Modifier.size(size * fraction).clip(shape) else Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High
+                filterQuality = FilterQuality.Low
             )
         }
     }
@@ -230,8 +243,10 @@ internal const val TABULAR_FIGURES = "tnum"
 @Composable
 internal fun TvMediaControlGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.background(Color(0x70090C14), RoundedCornerShape(48.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(48.dp))
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) { content() }
 }
@@ -244,6 +259,7 @@ internal fun TvMediaControl(
     modifier: Modifier = Modifier,
     width: Dp = 56.dp,
     height: Dp = 56.dp,
+    primary: Boolean = false,
     corner: Dp = height / 2
 ) {
     // The form changes with the state, with the quick spring of Material 3 Expressive.
@@ -254,14 +270,14 @@ internal fun TvMediaControl(
         modifier = modifier.size(width, height).semantics { contentDescription = label },
         shape = IconButtonDefaults.shape(shape),
         colors = IconButtonDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.16f),
-            contentColor = Color.White,
+            containerColor = if (primary) Color.White else Color.Transparent,
+            contentColor = if (primary) OnAccent else Color.White,
             focusedContainerColor = LocalAccent.current,
             focusedContentColor = OnAccent,
             pressedContainerColor = LocalAccent.current,
             pressedContentColor = OnAccent
         )
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(height * 0.54f))
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(height * (if (primary) 0.58f else 0.49f)))
     }
 }
