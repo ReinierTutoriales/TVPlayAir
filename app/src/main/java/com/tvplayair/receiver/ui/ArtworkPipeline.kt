@@ -187,9 +187,11 @@ internal fun backdropPixels(pixels: IntArray, side: Int): IntArray {
         }
     }
     // Two passes of an average look like a real blur.
+    val scratch = DoubleArray(pixels.size)
     repeat(2) {
-        for (index in channels.indices) {
-            channels[index] = averageRows(averageRows(channels[index], side), side)
+        for (channel in channels) {
+            averageRows(channel, scratch, side)
+            averageRows(scratch, channel, side)
         }
     }
     val brightest = channels.maxOf { it.max() }
@@ -201,16 +203,20 @@ internal fun backdropPixels(pixels: IntArray, side: Int): IntArray {
 }
 
 /** Averages each row and turns the picture, so that a second call averages the columns. */
-private fun averageRows(values: DoubleArray, side: Int): DoubleArray {
-    val result = DoubleArray(values.size)
-    for (y in 0 until side) for (x in 0 until side) {
+private fun averageRows(values: DoubleArray, result: DoubleArray, side: Int) {
+    val radius = BACKDROP_BLUR_RADIUS
+    val count = 2 * radius + 1
+    for (y in 0 until side) {
+        val row = y * side
         var sum = 0.0
-        for (offset in -BACKDROP_BLUR_RADIUS..BACKDROP_BLUR_RADIUS) {
-            sum += values[y * side + (x + offset).coerceIn(0, side - 1)]
+        for (offset in -radius..radius) sum += values[row + offset.coerceIn(0, side - 1)]
+        result[y] = sum / count
+        for (x in 1 until side) {
+            sum -= values[row + (x - radius - 1).coerceAtLeast(0)]
+            sum += values[row + (x + radius).coerceAtMost(side - 1)]
+            result[x * side + y] = sum / count
         }
-        result[x * side + y] = sum / (2 * BACKDROP_BLUR_RADIUS + 1)
     }
-    return result
 }
 
 // Any color with this highest channel keeps at least 4.5:1 against white text.
