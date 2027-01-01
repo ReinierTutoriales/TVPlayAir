@@ -53,6 +53,9 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
 
     @Synchronized
     fun onSent(ptsUs: Long, showAtNs: Long) {
+        // Some devices stop reporting displayed frames while the decoder keeps sending.
+        // Discard the incomplete window instead of growing lists for the whole session.
+        if (sentOffsetsNs.size >= MAX_SENT_SAMPLES) reset()
         val offsetNs = showAtNs - ptsUs * 1_000L
         sentOffsetsNs.lastOrNull()?.let { sentErrorsMs += (offsetNs - it) / 1_000_000L }
         sentOffsetsNs += offsetNs
@@ -122,6 +125,7 @@ internal class MirrorStats(private val audioClockOffsetNs: () -> Long) {
     }
 
     private companion object {
+        const val MAX_SENT_SAMPLES = 1024
         const val PERIOD_NS = 5_000_000_000L
         const val SOUND_INTERVAL_NS = 100_000_000L
     }

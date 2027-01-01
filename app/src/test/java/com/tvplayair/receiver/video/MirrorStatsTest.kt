@@ -85,4 +85,14 @@ class MirrorStatsTest {
         assertEquals(2, report.shown)
         assertEquals(0, report.pauseMs)
     }
+
+    @Test
+    fun missingDisplayCallbacksDoNotAccumulateOldTimingSamples() {
+        val stats = MirrorStats { 0L }
+        repeat(10_000) { stats.onSent(it * 20_000L, it * 20_000_000L + 500_000_000L) }
+        stats.onShown(201_000_000L, 201_000_000_000L)
+        val report = requireNotNull(stats.onShown(206_000_000L, 206_000_000_000L))
+        assertEquals(10_000 % 1024, report.sent)
+        assertEquals(2, report.shown)
+    }
 }
