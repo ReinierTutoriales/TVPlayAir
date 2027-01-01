@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 
 #include "audio_pcm_pipeline.hpp"
 #include "nal_parser.hpp"
@@ -17,6 +18,8 @@ constexpr size_t kMaxVideoPayloadBytes = kMaxVideoPacketBytes - sizeof(VideoFram
 
 SharedRingBuffer& producerVideoRing();
 SharedRingBuffer& producerAudioRing();
+std::mutex& producerVideoMutex();
+std::mutex& producerAudioMutex();
 
 // Zero-allocation producer-side packetizer for :session -> SharedRingBuffer.
 class SessionProducer final {

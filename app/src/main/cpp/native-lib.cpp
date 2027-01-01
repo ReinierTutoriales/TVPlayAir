@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <cerrno>
+#include <mutex>
 #include <unistd.h>
 
 #include "oboe_consumer.hpp"
@@ -9,16 +10,20 @@
 #include "video_consumer_ring.hpp"
 
 namespace {
+std::mutex gProducerVideoMutex;
+std::mutex gProducerAudioMutex;
 tvplayair::SharedRingBuffer gProducerVideo;
 tvplayair::SharedRingBuffer gProducerAudio;
 tvplayair::VideoConsumerRing gConsumerVideo;
 tvplayair::SharedRingBuffer gConsumerAudio;
 
 int createProducerBuffer(const char* name, size_t bytes, uint32_t capacity,
-                         uint32_t payloadCapacity, tvplayair::SharedRingBuffer& ring) {
+                         uint32_t payloadCapacity, tvplayair::SharedRingBuffer& ring,
+                         std::mutex& mutex) {
     const int fd = tvplayair::createSharedMemory(name, bytes);
     if (fd < 0) return -1;
     const int mappingFd = ::dup(fd);
+    std::lock_guard<std::mutex> lock(mutex);
     if (mappingFd < 0 || !ring.mapFd(mappingFd, bytes, true, capacity, payloadCapacity)) {
         ::close(fd);
         return -1;
@@ -32,9 +37,11 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeCreateProducerBuffe
     JNIEnv*, jobject, jint kind) {
     // NativeSharedMemory.kt holds the same sizes.
     if (kind == 0) return createProducerBuffer("tvplayair-video", 32 * 1024 * 1024,
-                                                8, tvplayair::kMaxVideoPacketBytes, gProducerVideo);
+                                                8, tvplayair::kMaxVideoPacketBytes,
+                                                gProducerVideo, gProducerVideoMutex);
     if (kind == 1) return createProducerBuffer("tvplayair-audio", 1280 * 1024,
-                                                256, 4 * 1024, gProducerAudio);
+                                                256, 4 * 1024,
+                                                gProducerAudio, gProducerAudioMutex);
     return -1;
 }
 
@@ -69,6 +76,14 @@ SharedRingBuffer& producerVideoRing() {
 
 SharedRingBuffer& producerAudioRing() {
     return gProducerAudio;
+}
+
+std::mutex& producerVideoMutex() {
+    return gProducerVideoMutex;
+}
+
+std::mutex& producerAudioMutex() {
+    return gProducerAudioMutex;
 }
 
 SharedRingBuffer& consumerAudioRing() {
@@ -116,12 +131,19 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeRequestVideoRestart
 extern "C" JNIEXPORT jint JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeVideoRestartRequests(
     JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gProducerVideoMutex);
     return static_cast<jint>(gProducerVideo.restartRequests());
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeDestroyProducerBuffers(
     JNIEnv*, jobject) {
-    gProducerVideo.detach();
-    gProducerAudio.detach();
+    {
+        std::lock_guard<std::mutex> lock(gProducerVideoMutex);
+        gProducerVideo.detach();
+    }
+    {
+        std::lock_guard<std::mutex> lock(gProducerAudioMutex);
+        gProducerAudio.detach();
+    }
 }

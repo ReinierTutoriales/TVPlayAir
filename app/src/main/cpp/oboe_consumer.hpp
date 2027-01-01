@@ -45,7 +45,7 @@ public:
     void onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result error) override;
 
 private:
-    bool openAndStartLocked();
+    bool openAndStartLocked(std::unique_lock<std::mutex>& lock);
     oboe::Result openWithFallbackLocked(std::shared_ptr<oboe::AudioStream>& outStream);
 
     SharedRingBuffer& ring_;
@@ -64,6 +64,7 @@ private:
     std::atomic<int64_t> anchorSenderTimeUs_{0};
     std::atomic<int64_t> anchorFrame_{0};
     std::atomic<uint32_t> anchorGeneration_{0};
+    std::atomic<int32_t> anchorAppliedOffsetFrames_{0};
 };
 
 OboeConsumer& oboeConsumer();

@@ -291,6 +291,77 @@ static void testLiveSoundSkipsWhatAnInterruptionDelayed() {
     }
 }
 
+static void testPositiveOffsetSurvivesLiveCatchUp() {
+    constexpr uint32_t reserve = 250 * kAudioFramesPerMs;
+    const size_t bytes = SharedRingBuffer::requiredBytes(256, 4096);
+    SharedRingBuffer ring;
+    assert(ring.mapFd(makeAudioSharedFd(bytes), bytes, true, 256, 4096));
+
+    AudioPcmPipeline pipeline(reserve);
+    pipeline.setGenerationId(1);
+    pipeline.setLive(true);
+    pipeline.setTargetOffsetMs(200); // +200 ms = 9600 frames
+
+    // Publish 250 ms prebuffer + 200 ms offset = 450 ms of audio (exceeds 250 + 150 ms raw limit).
+    std::array<int16_t, 480 * kAudioChannels> pcm{}; // 10 ms per packet
+    for (int i = 1; i <= 46; ++i) {
+        pcm.fill(static_cast<int16_t>(i));
+        assert(ring.writePacket(pcm.data(), sizeof(pcm), 1, static_cast<int64_t>(i) * 10000) == RingResult::Ok);
+    }
+
+    // Consume 200 ms of offset silence (20 callbacks of 10 ms).
+    std::array<int16_t, 480 * kAudioChannels> out{};
+    for (int i = 0; i < 20; ++i) {
+        out.fill(-1);
+        pipeline.render(ring, out.data(), 480);
+        for (int16_t s : out) assert(s == 0);
+    }
+    // Next callback must play packet 1 (not drained by live catch-up) and report +9600 applied frames.
+    const auto anchor = pipeline.render(ring, out.data(), 480);
+    assert(out[0] == 1);
+    assert(anchor.appliedOffsetFrames == 200 * kAudioFramesPerMs);
+    assert(pipeline.underrunCount() == 0);
+}
+
+static void testOffsetReappliedAfterMuteUnderrunAndGenerationSwitch() {
+    SharedRingBuffer ring;
+    initAudioRing(ring);
+    AudioPcmPipeline pipeline(480);
+    pipeline.setGenerationId(1);
+    pipeline.setTargetOffsetMs(10); // +480 frames
+
+    std::array<int16_t, 480 * kAudioChannels> pcm{};
+    pcm.fill(77);
+    std::array<int16_t, 480 * kAudioChannels> out{};
+
+    const auto assertOffsetApplied = [&](uint32_t gen) {
+        assert(ring.writePacket(pcm.data(), sizeof(pcm), gen, 10000) == RingResult::Ok);
+        out.fill(-1);
+        pipeline.render(ring, out.data(), 480);
+        for (int16_t s : out) assert(s == 0); // 10 ms delay re-applied
+        const auto anchor = pipeline.render(ring, out.data(), 480);
+        assert(out[0] == 77);
+        assert(anchor.appliedOffsetFrames == 10 * kAudioFramesPerMs);
+    };
+
+    assertOffsetApplied(1);
+
+    // After mute -> unmute: offset must re-apply.
+    pipeline.setMuted(true);
+    pipeline.render(ring, out.data(), 480);
+    pipeline.setMuted(false);
+    assertOffsetApplied(1);
+
+    // After underrun: offset must re-apply.
+    pipeline.render(ring, out.data(), 480);
+    assert(pipeline.underrunCount() == 1);
+    assertOffsetApplied(1);
+
+    // After generation change: offset must re-apply.
+    pipeline.setGenerationId(2);
+    assertOffsetApplied(2);
+}
+
 int main() {
     static_assert(kAudioBytesPerFrame == 4, "Expected 16-bit stereo PCM");
     testPacketBoundariesAndStreaming();
@@ -303,5 +374,7 @@ int main() {
     testMuteAndDuck();
     testLiveSoundSkipsWhatAnInterruptionDelayed();
     testFillPercentTracking();
+    testPositiveOffsetSurvivesLiveCatchUp();
+    testOffsetReappliedAfterMuteUnderrunAndGenerationSwitch();
     std::puts("Audio PCM pipeline host tests passed: packet boundaries, underrun silence, stale generation, bounded offset, mute and duck.");
 }

@@ -33,6 +33,7 @@ public:
         int64_t senderTimeUs = 0;
         int32_t outputFrame = 0;
         uint32_t generation = 0;
+        int32_t appliedOffsetFrames = 0;
     };
 
     uint32_t generationId() const {
@@ -94,6 +95,7 @@ public:
             ring.discardPending();
             packetFrameOffset_ = 0;
             packetFrameCount_ = 0;
+            appliedOffsetFrames_ = 0;
             prebuffering_ = true;
             std::memset(out, 0, static_cast<size_t>(numFrames) * kAudioBytesPerFrame);
             return {};
@@ -106,6 +108,7 @@ public:
         }
         if (renderGeneration_ != expectedGen) {
             renderGeneration_ = expectedGen;
+            appliedOffsetFrames_ = 0;
             prebuffering_ = true;
         }
         if (prebuffering_ && prebufferFrames_ != 0) {
@@ -116,15 +119,17 @@ public:
             }
             prebuffering_ = false;
         }
+        const int32_t targetFrames =
+            targetOffsetMs_.load(std::memory_order_relaxed) * kAudioFramesPerMs;
+        const uint32_t targetReserve = prebufferFrames_ +
+            static_cast<uint32_t>(std::max(0, std::max(appliedOffsetFrames_, targetFrames)));
         if (live_.load(std::memory_order_relaxed) &&
-            ring.hasPendingFrames(expectedGen, prebufferFrames_ + kMaxLiveExcessFrames, kAudioBytesPerFrame)) {
-            while (ring.hasPendingFrames(expectedGen, prebufferFrames_, kAudioBytesPerFrame) &&
+            ring.hasPendingFrames(expectedGen, targetReserve + kMaxLiveExcessFrames, kAudioBytesPerFrame)) {
+            while (ring.hasPendingFrames(expectedGen, targetReserve, kAudioBytesPerFrame) &&
                    refillPacket(ring, expectedGen)) {
             }
         }
         const bool duck = ducked_.load(std::memory_order_relaxed);
-        const int32_t targetFrames =
-            targetOffsetMs_.load(std::memory_order_relaxed) * kAudioFramesPerMs;
         const int32_t deltaFrames = targetFrames - appliedOffsetFrames_;
 
         int32_t outFrame = 0;
@@ -169,7 +174,7 @@ public:
                 if (packetSenderTimeUs_ > 0) {
                     timing = {packetSenderTimeUs_ +
                         static_cast<int64_t>(packetFrameOffset_) * 1000000 / kAudioSampleRate,
-                        outFrame, expectedGen};
+                        outFrame, expectedGen, appliedOffsetFrames_};
                 } else {
                     timing = {};
                 }
@@ -186,6 +191,7 @@ public:
         }
 
         if (underrunFrames != 0) {
+            appliedOffsetFrames_ = 0;
             prebuffering_ = true;
             underrunFrames_.fetch_add(underrunFrames, std::memory_order_relaxed);
             underrunCount_.fetch_add(1, std::memory_order_relaxed);
