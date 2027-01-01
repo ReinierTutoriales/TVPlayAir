@@ -21,8 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -360,7 +362,7 @@ private fun TvPlaybackControls(
     val initialFocus = remember { FocusRequester() }
     val canToggle = telemetry != null || onRemoteCommand != null
     if (!canToggle && onOpenMenu == null) return
-    LaunchedEffect(canToggle) { initialFocus.requestFocus() }
+    LaunchedEffect(canToggle) { initialFocus.requestPanelFocus() }
     TvMediaControlGroup(modifier) {
         if (onRemoteCommand != null) {
             TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
@@ -410,5 +412,13 @@ internal fun playbackTime(total: Long): String {
         String.format(Locale.ROOT, "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
     } else {
         String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/** Retry a rejected focus transfer once after layout. The caller's effect owns the retry. */
+internal suspend fun FocusRequester.requestPanelFocus() {
+    if (!requestFocus(FocusDirection.Enter)) {
+        withFrameNanos { }
+        requestFocus(FocusDirection.Enter)
     }
 }

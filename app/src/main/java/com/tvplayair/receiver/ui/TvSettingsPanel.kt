@@ -77,7 +77,7 @@ internal fun TvSettingsPanel(
     val firstItem = remember { FocusRequester() }
     val hidden = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
-        firstItem.requestFocus()
+        firstItem.requestPanelFocus()
         hidden.animateTo(0f, tween(durationMillis = 220))
     }
     val groupedItems = settingsGroups(

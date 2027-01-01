@@ -68,7 +68,7 @@ internal fun TvStandbyScreen(
         if (interactive && it.isFocused) lastCard.value = card
     }
     LaunchedEffect(interactive) {
-        if (interactive) target.requestFocus()
+        if (interactive) target.requestPanelFocus()
     }
     val scheme = MaterialTheme.colorScheme
     Column(
