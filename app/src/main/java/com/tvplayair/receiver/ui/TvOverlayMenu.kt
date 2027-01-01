@@ -20,9 +20,17 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -35,6 +43,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -46,6 +55,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.tvplayair.receiver.R
@@ -82,6 +92,7 @@ fun TvOverlayMenu(
     // Behind the settings the current screen stays visible without any focusable control.
     val interactive = !state.visible
     val direct = state.visibleDirectAudio
+    val thumbnail = remember(playbackId) { VideoThumbnail() }
     Box(Modifier.fillMaxSize()) {
         when {
             direct != null || state.showingAudio -> {
@@ -111,7 +122,7 @@ fun TvOverlayMenu(
                     modifier = Modifier.fillMaxSize().onPreviewKeyEvent {
                         if (it.type == KeyEventType.KeyDown) onPlaybackInteraction()
                         false
-                    }.padding(bottom = 32.dp),
+                    }.padding(horizontal = 56.dp, vertical = 32.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     TvPlaybackControls(
@@ -124,7 +135,7 @@ fun TvOverlayMenu(
             }
             state.showingVideoControls -> {
                 state.videoControls?.let {
-                    TvVideoControls(playbackId, it, onVideoToggle, onVideoCommand, onSeekTo, onPlaybackInteraction, onOpenMenu)
+                    TvVideoControls(thumbnail, playbackId, it, onVideoToggle, onVideoCommand, onSeekTo, onPlaybackInteraction, onOpenMenu)
                 }
             }
             state.showHome && !state.projectionHome -> TvStandbyScreen(
@@ -156,16 +167,34 @@ fun TvOverlayMenu(
 internal class SeekPreview(
     private val telemetry: DirectPlaybackTelemetry,
     // Not only its value: the next press can come before the screen is drawn again.
-    private val pendingSec: MutableState<Double?>
+    private val pendingSec: MutableState<Double?>,
+    private val dispatched: MutableState<Boolean> = mutableStateOf(false),
+    private val send: (Double) -> Unit = {}
 ) {
-    val positionSec: Double get() = pendingSec.value ?: telemetry.positionSec
+    private fun bounded(position: Double): Double? {
+        val duration = telemetry.durationSec
+        if (!telemetry.canSeek || !duration.isFinite() || duration <= 0 || !position.isFinite()) return null
+        return position.coerceIn(0.0, duration)
+    }
+
+    val positionSec: Double get() = pendingSec.value?.let(::bounded) ?: telemetry.positionSec
 
     fun step(direction: Int, repeatCount: Int) {
-        timelineSeekStep(telemetry, direction, pendingSec.value, repeatCount)?.let(::seekTo)
+        timelineSeekStep(telemetry, direction, positionSec, repeatCount)?.let(::seekTo)
     }
 
     fun seekTo(positionSec: Double) {
-        pendingSec.value = positionSec
+        val target = bounded(positionSec) ?: return
+        if (pendingSec.value == target) return
+        dispatched.value = false
+        pendingSec.value = target
+    }
+
+    fun commit() {
+        val target = pendingSec.value?.let(::bounded) ?: return
+        if (dispatched.value) return
+        dispatched.value = true
+        send(target)
     }
 }
 
@@ -173,15 +202,21 @@ internal class SeekPreview(
 private fun rememberSeekPreview(playbackId: Long, telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
     // Two items can have the same duration. A live window can change length within one item.
     val pending = remember(playbackId, telemetry.canSeek) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(playbackId, pending.value) {
+    val dispatched = remember(playbackId, telemetry.canSeek) { mutableStateOf(false) }
+    val preview = SeekPreview(telemetry, pending, dispatched, onSeekTo)
+    val latestPreview by rememberUpdatedState(preview)
+    LaunchedEffect(playbackId, pending.value, dispatched.value) {
         val target = pending.value ?: return@LaunchedEffect
-        delay(300)
-        onSeekTo(target)
-        // Keep the target on screen until the player reports its new position.
-        delay(1_200)
-        pending.value = null
+        if (!dispatched.value) {
+            // Some remotes lose KeyUp when focus changes.
+            delay(300)
+            if (pending.value == target) latestPreview.commit()
+        } else {
+            delay(1_200)
+            if (pending.value == target && dispatched.value) pending.value = null
+        }
     }
-    return SeekPreview(telemetry, pending)
+    return preview
 }
 
 private val DirectPlaybackTelemetry.hasDuration: Boolean
@@ -215,8 +250,38 @@ private fun VideoLoading(modifier: Modifier, delayMs: Long) {
     }
 }
 
+/** Keep one small image for this playback while the controls are hidden. */
+private class VideoThumbnail {
+    private var cached: Pair<ArtworkKey, ImageBitmap>? = null
+    private var pixels = 0
+    private var source = java.lang.ref.WeakReference<ByteArray>(null)
+
+    @Composable
+    fun image(bytes: ByteArray?): ImageBitmap? {
+        if (bytes == null || bytes.isEmpty()) return null
+        val side = with(LocalDensity.current) { 60.dp.roundToPx() }
+        if (source.get() === bytes && side == pixels) return cached?.second
+        var shown by remember(bytes, side) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(bytes, side) {
+            val key = withContext(Dispatchers.Default) { bytes.artworkKey() }
+            val hit = cached?.takeIf { it.first == key && pixels == side }
+            if (hit != null) {
+                shown = hit.second
+            } else {
+                val image = withContext(Dispatchers.Default) { decodeArtworkSquare(bytes, side)?.asImageBitmap() }
+                pixels = side
+                cached = image?.let { key to it }
+                shown = image
+            }
+            source = java.lang.ref.WeakReference<ByteArray>(if (shown != null) bytes else null)
+        }
+        return shown
+    }
+}
+
 @Composable
 private fun TvVideoControls(
+    thumbnail: VideoThumbnail,
     playbackId: Long,
     telemetry: DirectPlaybackTelemetry,
     onToggle: () -> Unit,
@@ -243,10 +308,19 @@ private fun TvVideoControls(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val cover = rememberUniformArtwork(telemetry.artwork, 60.dp)
-                if (cover != null) AlbumCover(cover, 60.dp)
+                val cover = thumbnail.image(telemetry.artwork)
+                if (cover != null) {
+                    AlbumCover(cover, 60.dp)
+                } else {
+                    Box(
+                        Modifier.size(48.dp).background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(painterResource(R.drawable.ic_tv_airplay), null, Modifier.size(28.dp), tint = PanelText)
+                    }
+                }
                 Column(Modifier.weight(1f)) {
-                    telemetry.title?.let {
+                    (telemetry.title ?: stringResource(R.string.video_airplay)).let {
                         Text(
                             text = it,
                             color = PanelText,
@@ -271,7 +345,9 @@ private fun TvVideoControls(
                 if (telemetry.livePositionSec != null) {
                     Text(
                         stringResource(R.string.video_live),
-                        color = PanelText,
+                        modifier = Modifier.background(Color(0xFF9F2233), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = Color.White,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -312,6 +388,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
                 else -> return@onPreviewKeyEvent false
             }
             if (event.type == KeyEventType.KeyDown) seek.step(direction, event.nativeKeyEvent.repeatCount)
+            if (event.type == KeyEventType.KeyUp) seek.commit()
             true
         }.onFocusChanged { focused = it.isFocused }.focusable()
     } else Modifier
@@ -323,6 +400,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
                 setProgress { fraction ->
                     if (!fraction.isFinite()) false else {
                         seek.seekTo(fraction.coerceIn(0f, 1f) * telemetry.durationSec)
+                        seek.commit()
                         true
                     }
                 }
@@ -336,11 +414,12 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
         val end = size.width - track / 2
         val x = start + (end - start) * progress
         val space = (if (isFocused) 8.dp else 2.dp).toPx() + track / 2
-        val color = if (isFocused) accent else Color.White
+        val color = if (isFocused) Color.White else accent
         if (x + space < end) {
             drawLine(Color.White.copy(alpha = 0.3f), Offset(x + space, y), Offset(end, y), track, StrokeCap.Round)
         }
         if (x - space > start) drawLine(color, Offset(start, y), Offset(x - space, y), track, StrokeCap.Round)
+        if (!isFocused && telemetry.canSeek) drawCircle(accent, 5.dp.toPx(), Offset(x, y))
         if (isFocused) {
             val half = size.height / 2 - 2.dp.toPx()
             drawLine(color, Offset(x, y - half), Offset(x, y + half), 5.dp.toPx(), StrokeCap.Round)
@@ -360,14 +439,15 @@ private fun TvPlaybackControls(
     val initialFocus = remember { FocusRequester() }
     val canToggle = telemetry != null || onRemoteCommand != null
     if (!canToggle && onOpenMenu == null) return
-    LaunchedEffect(canToggle) { initialFocus.requestFocus() }
-    TvMediaControlGroup(modifier) {
-        if (onRemoteCommand != null) {
-            TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
-                onRemoteCommand(DacpCommand.PREVIOUS)
-            }, width = 60.dp, height = 72.dp, corner = 24.dp)
-        }
-        if (canToggle) {
+    LaunchedEffect(canToggle) { initialFocus.requestPanelFocus() }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        if (canToggle) TvMediaControlGroup {
+            if (onRemoteCommand != null) {
+                TvMediaControl(R.drawable.ic_tv_previous, stringResource(R.string.audio_previous), {
+                    onRemoteCommand(DacpCommand.PREVIOUS)
+                }, width = 52.dp, height = 52.dp)
+            }
             val running = if (telemetry != null) telemetry.playWhenReady else audioRunning
             val (label, icon) = when (running) {
                 true -> R.string.video_pause to R.drawable.ic_tv_pause
@@ -381,23 +461,25 @@ private fun TvPlaybackControls(
                     if (telemetry != null) onToggle() else onRemoteCommand?.invoke(DacpCommand.PLAY_PAUSE)
                 },
                 modifier = Modifier.focusRequester(initialFocus),
-                width = 104.dp,
-                height = 72.dp,
+                width = 92.dp,
+                height = 56.dp,
+                primary = true,
                 // Round while paused, and closer to a rectangle while it plays.
-                corner = if (running == false) 36.dp else 24.dp
+                corner = if (running == false) 28.dp else 18.dp
             )
-        }
-        if (onRemoteCommand != null) {
-            TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {
-                onRemoteCommand(DacpCommand.NEXT)
-            }, width = 60.dp, height = 72.dp, corner = 24.dp)
+            if (onRemoteCommand != null) {
+                TvMediaControl(R.drawable.ic_tv_next, stringResource(R.string.audio_next), {
+                    onRemoteCommand(DacpCommand.NEXT)
+                }, width = 52.dp, height = 52.dp)
+            }
         }
         if (onOpenMenu != null) {
             TvMediaControl(
                 icon = R.drawable.ic_tv_settings,
                 label = stringResource(R.string.settings_title),
                 onClick = onOpenMenu,
-                modifier = if (canToggle) Modifier else Modifier.focusRequester(initialFocus)
+                modifier = (if (canToggle) Modifier else Modifier.focusRequester(initialFocus))
+                    .background(Color(0x70090C14), RoundedCornerShape(28.dp))
             )
         }
     }
@@ -410,5 +492,13 @@ internal fun playbackTime(total: Long): String {
         String.format(Locale.ROOT, "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
     } else {
         String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/** Retry a rejected focus transfer once after layout. The caller's effect owns the retry. */
+internal suspend fun FocusRequester.requestPanelFocus() {
+    if (!requestFocus(FocusDirection.Enter)) {
+        withFrameNanos { }
+        requestFocus(FocusDirection.Enter)
     }
 }

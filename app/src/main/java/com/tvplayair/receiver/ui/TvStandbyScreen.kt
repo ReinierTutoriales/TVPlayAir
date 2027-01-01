@@ -26,6 +26,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -38,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
@@ -68,7 +68,7 @@ internal fun TvStandbyScreen(
         if (interactive && it.isFocused) lastCard.value = card
     }
     LaunchedEffect(interactive) {
-        if (interactive) target.requestFocus()
+        if (interactive) target.requestPanelFocus()
     }
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -95,7 +95,8 @@ internal fun TvStandbyScreen(
                 Text(
                     text = state.receiverName,
                     modifier = Modifier.padding(top = 24.dp),
-                    style = MaterialTheme.typography.displayMedium,
+                    style = if (state.receiverName.length > 25) MaterialTheme.typography.displaySmall
+                    else MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 2,
@@ -110,20 +111,32 @@ internal fun TvStandbyScreen(
                 )
                 Text(
                     text = state.network ?: stringResource(R.string.standby_no_network),
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.72f)
                 )
             }
             Box(
-                modifier = Modifier.size(200.dp).background(scheme.primaryContainer, CookieShape),
+                modifier = Modifier.size(208.dp).drawWithCache {
+                    val radius = size.minDimension / 2
+                    val line = Stroke(1.dp.toPx())
+                    onDrawBehind {
+                        drawCircle(scheme.primary.copy(alpha = 0.08f), radius * 1.36f, style = line)
+                        drawCircle(scheme.primary.copy(alpha = 0.16f), radius * 1.12f, style = line)
+                        drawCircle(scheme.primary.copy(alpha = 0.25f), radius * 0.89f, style = line)
+                    }
+                }.padding(30.dp).background(
+                    Brush.linearGradient(listOf(Color(0xFF407BE4), scheme.primaryContainer)), CookieShape
+                ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painterResource(R.drawable.ic_tv_airplay),
                     contentDescription = null,
-                    modifier = Modifier.size(88.dp),
-                    tint = scheme.onPrimaryContainer
+                    modifier = Modifier.size(80.dp),
+                    tint = Color.White
                 )
             }
         }
@@ -215,7 +228,7 @@ private fun StandbyCard(
         onClick = onClick,
         // Behind the settings panel the cards must not take the focus.
         modifier = modifier.focusProperties { canFocus = interactive },
-        shape = CardDefaults.shape(RoundedCornerShape(28.dp)),
+        shape = CardDefaults.shape(RoundedCornerShape(22.dp)),
         colors = CardDefaults.colors(
             containerColor = scheme.surfaceVariant,
             contentColor = scheme.onSurface,
@@ -224,17 +237,12 @@ private fun StandbyCard(
             pressedContainerColor = scheme.primary,
             pressedContentColor = scheme.onPrimary
         ),
-        scale = CardDefaults.scale(focusedScale = 1.05f),
-        border = CardDefaults.border(focusedBorder = Border.None),
-        glow = CardDefaults.glow(focusedGlow = Glow(scheme.primary.copy(alpha = 0.35f), 16.dp))
+        scale = CardDefaults.scale(focusedScale = 1.035f),
+        border = CardDefaults.border(focusedBorder = Border.None)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconBadge(icon, iconContainer, iconColor, 52.dp)
-            Column(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+            IconBadge(icon, iconContainer, iconColor, 40.dp)
+            Column(Modifier.padding(top = 12.dp)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,

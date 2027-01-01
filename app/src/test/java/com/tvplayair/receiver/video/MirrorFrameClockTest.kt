@@ -125,4 +125,16 @@ class MirrorFrameClockTest {
         assertFalse(skipsLatePicture(10_000 * ms, null, 9_800 * ms, 9_990 * ms, followed = true))
         assertTrue(skipsLatePicture(10_000 * ms, null, 9_700 * ms, 9_990 * ms, followed = true))
     }
+
+    @Test
+    fun lateOutputAddsBoundedLeadAndEarlyOutputReleasesIt() {
+        val clock = MirrorFrameClock { Long.MIN_VALUE }
+        val baseline = clock.leadNs
+        repeat(100) { clock.onOutputTiming(50 * ms, 70 * ms) }
+        assertEquals(baseline + 32 * ms, clock.leadNs)
+        repeat(60) { clock.onOutputTiming(100 * ms, 70 * ms) }
+        assertEquals(baseline + 28 * ms, clock.leadNs)
+        repeat(600) { clock.onOutputTiming(100 * ms, 70 * ms) }
+        assertEquals(baseline, clock.leadNs)
+    }
 }

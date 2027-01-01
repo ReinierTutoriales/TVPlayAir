@@ -292,4 +292,28 @@ class MirrorFrameGateTest {
         assertFalse(replay.decodeOnly(100, 0))
         assertFalse(replay.decodeOnly(500, MirrorFrameGate.FLAG_FOLLOWED))
     }
+
+    @Test
+    fun newDecoderRebuildsHistoryFromBeforeResumeWithoutDisplayingIt() {
+        val replay = MirrorReplay(2_000L)
+        val followed = MirrorFrameGate.FLAG_FOLLOWED
+        assertTrue(replay.decodeOnly(1, followed or MirrorFrameGate.FLAG_KEY_FRAME))
+        for (arrival in 2L..1_999L) assertTrue(replay.decodeOnly(arrival, followed))
+        assertFalse(replay.decodeOnly(1_999L, 0))
+        assertFalse(replay.decodeOnly(2_001L, followed))
+    }
+
+    @Test
+    fun rebuildingReferencesExtendsStartupOnlyWhileProgressContinues() {
+        var now = 0L
+        val watchdog = MirrorOutputWatchdog { now }
+        watchdog.awaitFirstFrame()
+        repeat(8) {
+            now += 1_000
+            watchdog.onReplayed()
+            assertFalse(watchdog.recoveryExpired())
+        }
+        now += 5_000
+        assertTrue(watchdog.recoveryExpired())
+    }
 }

@@ -78,7 +78,7 @@ private fun decodeSquareRegion(bytes: ByteArray, width: Int, height: Int, target
     }
 }
 
-internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformArtwork? {
+internal fun decodeArtworkSquare(bytes: ByteArray, targetPixels: Int): Bitmap? {
     if (bytes.isEmpty() || targetPixels <= 0) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -92,7 +92,11 @@ internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformA
         }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     } ?: return null
-    val squareBitmap = normalizeSquareBitmap(decoded, targetPixels)
+    return normalizeSquareBitmap(decoded, targetPixels)
+}
+
+internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformArtwork? {
+    val squareBitmap = decodeArtworkSquare(bytes, targetPixels) ?: return null
     val pixels = smallPixels(squareBitmap)
     val backdrop = Bitmap.createBitmap(
         backdropPixels(pixels, BACKDROP_SIDE), BACKDROP_SIDE, BACKDROP_SIDE, Bitmap.Config.ARGB_8888
@@ -138,19 +142,23 @@ internal fun accentColor(pixels: IntArray): Int {
     val weights = DoubleArray(HUES)
     val channels = Array(HUES) { DoubleArray(3) }
     for (pixel in pixels) {
-        val rgb = IntArray(3) { pixel ushr (16 - it * 8) and 0xFF }
-        val high = rgb.max()
-        val spread = high - rgb.min()
+        val red = pixel ushr 16 and 255
+        val green = pixel ushr 8 and 255
+        val blue = pixel and 255
+        val high = maxOf(red, green, blue)
+        val spread = high - minOf(red, green, blue)
         if (spread < 24 || pixel ushr 24 < 128) continue
         val sector = when (high) {
-            rgb[0] -> ((rgb[1] - rgb[2]).toDouble() / spread + 6) % 6
-            rgb[1] -> (rgb[2] - rgb[0]).toDouble() / spread + 2
-            else -> (rgb[0] - rgb[1]).toDouble() / spread + 4
+            red -> ((green - blue).toDouble() / spread + 6) % 6
+            green -> (blue - red).toDouble() / spread + 2
+            else -> (red - green).toDouble() / spread + 4
         }
         val hue = (sector / 6 * HUES).toInt() % HUES
         val weight = spread.toDouble() * spread
         weights[hue] += weight
-        for (index in rgb.indices) channels[hue][index] += rgb[index] * weight
+        channels[hue][0] += red * weight
+        channels[hue][1] += green * weight
+        channels[hue][2] += blue * weight
     }
     val total = weights.sum()
     if (total < pixels.size * MIN_ACCENT_WEIGHT) return 0xFFE3E3E3.toInt()
@@ -179,9 +187,11 @@ internal fun backdropPixels(pixels: IntArray, side: Int): IntArray {
         }
     }
     // Two passes of an average look like a real blur.
+    val scratch = DoubleArray(pixels.size)
     repeat(2) {
-        for (index in channels.indices) {
-            channels[index] = averageRows(averageRows(channels[index], side), side)
+        for (channel in channels) {
+            averageRows(channel, scratch, side)
+            averageRows(scratch, channel, side)
         }
     }
     val brightest = channels.maxOf { it.max() }
@@ -193,16 +203,20 @@ internal fun backdropPixels(pixels: IntArray, side: Int): IntArray {
 }
 
 /** Averages each row and turns the picture, so that a second call averages the columns. */
-private fun averageRows(values: DoubleArray, side: Int): DoubleArray {
-    val result = DoubleArray(values.size)
-    for (y in 0 until side) for (x in 0 until side) {
+private fun averageRows(values: DoubleArray, result: DoubleArray, side: Int) {
+    val radius = BACKDROP_BLUR_RADIUS
+    val count = 2 * radius + 1
+    for (y in 0 until side) {
+        val row = y * side
         var sum = 0.0
-        for (offset in -BACKDROP_BLUR_RADIUS..BACKDROP_BLUR_RADIUS) {
-            sum += values[y * side + (x + offset).coerceIn(0, side - 1)]
+        for (offset in -radius..radius) sum += values[row + offset.coerceIn(0, side - 1)]
+        result[y] = sum / count
+        for (x in 1 until side) {
+            sum -= values[row + (x - radius - 1).coerceAtLeast(0)]
+            sum += values[row + (x + radius).coerceAtMost(side - 1)]
+            result[x * side + y] = sum / count
         }
-        result[x * side + y] = sum / (2 * BACKDROP_BLUR_RADIUS + 1)
     }
-    return result
 }
 
 // Any color with this highest channel keeps at least 4.5:1 against white text.

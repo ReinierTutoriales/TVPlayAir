@@ -28,7 +28,11 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -398,7 +402,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         return ExoPlayer.Builder(appContext)
             .setRenderersFactory(
                 // If the first decoder of the TV does not start, the next one for that format is used.
-                DefaultRenderersFactory(appContext).setEnableDecoderFallback(true)
+                directRenderers(appContext).setEnableDecoderFallback(true)
             )
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buffer.build())
@@ -698,5 +702,36 @@ internal class LivePlaybackPosition {
     fun reset() {
         originMs = null
         lastMs = 0L
+    }
+}
+
+// Media3 #3634 (149bb40d2b9). Remove when the pinned renderer handles AFTKM itself.
+@OptIn(UnstableApi::class)
+private fun directRenderers(context: Context): DefaultRenderersFactory {
+    if (android.os.Build.MODEL != "AFTKM") return DefaultRenderersFactory(context)
+    return object : DefaultRenderersFactory(context) {
+        override fun buildVideoRenderers(
+            context: Context,
+            extensionRendererMode: Int,
+            mediaCodecSelector: MediaCodecSelector,
+            enableDecoderFallback: Boolean,
+            eventHandler: Handler,
+            eventListener: VideoRendererEventListener,
+            allowedVideoJoiningTimeMs: Long,
+            out: ArrayList<Renderer>
+        ) {
+            val builder = MediaCodecVideoRenderer.Builder(context)
+                .setCodecAdapterFactory(getCodecAdapterFactory())
+                .setMediaCodecSelector(mediaCodecSelector)
+                .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                .setEnableDecoderFallback(enableDecoderFallback)
+                .setEventHandler(eventHandler)
+                .setEventListener(eventListener)
+                .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            out.add(object : MediaCodecVideoRenderer(builder) {
+                override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean =
+                    !name.startsWith("OMX.google") || super.codecNeedsSetOutputSurfaceWorkaround(name)
+            })
+        }
     }
 }
