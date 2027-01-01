@@ -6,6 +6,7 @@ import com.tvplayair.receiver.R
 import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.audio.OboeAudioConsumer
 import com.tvplayair.receiver.session.RaopNowPlaying
+import com.tvplayair.receiver.session.RaopProgress
 import com.tvplayair.receiver.session.RaopTrack
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
@@ -332,15 +333,21 @@ class TvOverlayStateTest {
 
     @Test
     fun delayedNowPlayingMetadataDoesNotAppearWithoutAnActiveAudioStream() {
-        val song = RaopNowPlaying(track = RaopTrack("Delayed", "Artist", null), artwork = byteArrayOf(1))
+        val progress = RaopProgress(10_000L, 180_000L, 1_000L, running = true)
+        val song = RaopNowPlaying(
+            track = RaopTrack("Delayed", "Artist", null),
+            artwork = byteArrayOf(1),
+            progress = progress
+        )
         val standby = TvOverlayState().withNowPlaying(song)
         assertNull(standby.nowPlaying)
         assertTrue(standby.showHome)
 
         val heldAudio = TvOverlayState().withAudioStreamStarted(1)
             .withNowPlaying(song, 1)
-            .withAudioHeld(0)
-        val lateUpdate = heldAudio.withNowPlaying(song.copy(playing = true))
-        assertEquals(false, lateUpdate.nowPlaying?.playing)
+            .withAudioHeld(2_000L)
+        assertEquals(false, heldAudio.nowPlaying?.progress?.running)
+        val lateUpdate = heldAudio.withNowPlaying(song)
+        assertEquals(false, lateUpdate.nowPlaying?.progress?.running)
     }
 }
