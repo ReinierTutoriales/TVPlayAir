@@ -333,4 +333,34 @@ class AirPlayPlaybackEventsTest {
         assertTrue(info.contains("<key>rate</key><real>1.000</real>"))
         assertTrue(info.contains("<key>readyToPlay</key><true/>"))
     }
+
+    @Test
+    fun replacingTheOnlyCompatibleReverseChannelRequiresANewSignal() {
+        val events = AirPlayPlaybackEvents()
+        var id = 0L
+        events.start(peerA) { id = it }
+        Socket().use { first ->
+            Socket().use { other ->
+                events.attach(AirPlayPlaybackEvents.Channel(peerA.copy(appleSessionId = null), first))
+                assertTrue(requireNotNull(events.reverseSignal(id)).isDone)
+                events.attach(AirPlayPlaybackEvents.Channel(peerB, other))
+                val waiting = requireNotNull(events.reverseSignal(id))
+                assertFalse(waiting.isDone)
+                val timeout = runCatching {
+                    events.withReverse(id, System.nanoTime()) { error("Wrong channel") }
+                }
+                assertTrue(timeout.exceptionOrNull() is java.util.concurrent.TimeoutException)
+                Socket().use { replacement ->
+                    events.attach(AirPlayPlaybackEvents.Channel(peerA, replacement))
+                    assertTrue(waiting.isDone)
+                    val sent = events.withReverse(id, System.nanoTime() + 1_000_000_000L) {
+                        events.sendFcupRequest("https://example.test/new.m3u8", 7)
+                    }
+                    assertTrue(sent == true)
+                    events.start(peerB)
+                    assertNull(events.withReverse<Unit>(id, System.nanoTime()) { error("Retired video") })
+                }
+            }
+        }
+    }
 }

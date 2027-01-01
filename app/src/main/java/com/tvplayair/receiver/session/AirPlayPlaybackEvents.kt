@@ -5,6 +5,7 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** Holds the six events of an ended item next to the requests that already wait. */
 internal const val EVENT_QUEUE_CAPACITY = 16
@@ -107,6 +108,7 @@ internal class AirPlayPlaybackEvents(
         // Before new requests can use this channel.
         if (activeReverse() === connection) onActive()
         if (activeReverse() != null) reverseReady.complete(Unit)
+        else if (reverseReady.isDone) reverseReady = CompletableFuture()
     }
 
     @Synchronized
@@ -303,6 +305,18 @@ internal class AirPlayPlaybackEvents(
 
     @Synchronized
     fun reverseSignal(id: Long): CompletableFuture<Unit>? = withPlayback(id) { reverseReady }
+
+    /** Wait outside the monitor, then check the channel and enqueue under the same lock. */
+    fun <T> withReverse(id: Long, deadlineNs: Long, enqueue: () -> T): T? {
+        while (true) {
+            val signal = synchronized(this) {
+                val ready = reverseSignal(id) ?: return null
+                if (activeReverse() != null) return enqueue()
+                ready
+            }
+            signal.get(deadlineNs - System.nanoTime(), TimeUnit.NANOSECONDS)
+        }
+    }
 
     private fun activeReverse(): Channel? {
         val active = activeSession ?: return null

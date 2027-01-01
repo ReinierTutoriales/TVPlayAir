@@ -716,28 +716,28 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 400, "Bad Request")
                     return
                 }
-                val reverseReady = playbackEvents.reverseSignal(playbackId)
-                if (reverseReady == null) {
-                    writeResponse(output, 410, "Gone")
-                    return
-                }
                 val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FCUP_TIMEOUT_MS)
-                val ready = runCatching { reverseReady.get(FCUP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
-                if (ready.isFailure) {
+                val pending = try {
+                    playbackEvents.withReverse(playbackId, deadline) {
+                        fcupRequests.acquire(playbackId, targetUrl) { id ->
+                            playbackEvents.sendFcupRequest(targetUrl, id).also { sent ->
+                                Log.i(TAG, "-> FCUP request id=$id sent=$sent")
+                            }
+                        }
+                    }
+                } catch (_: java.util.concurrent.TimeoutException) {
                     val active = playbackEvents.reverseSignal(playbackId) != null
                     if (active) {
                         Log.w(PLAYBACK_DIAGNOSTICS_TAG, "route=fcup id=$playbackId event=reverse_unavailable")
                         writeResponse(output, 504, "Gateway Timeout")
                     } else writeResponse(output, 410, "Gone")
                     return
-                }
-                // Match the lock order used by startDirectPlayback.
-                val pending = playbackEvents.withPlayback(playbackId) {
-                    fcupRequests.acquire(playbackId, targetUrl) { id ->
-                        playbackEvents.sendFcupRequest(targetUrl, id).also { sent ->
-                            Log.i(TAG, "-> FCUP request id=$id sent=$sent")
-                        }
-                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                } catch (_: java.util.concurrent.CancellationException) {
+                    writeResponse(output, 410, "Gone")
+                    return
                 }
                 if (pending == null) {
                     val active = playbackEvents.reverseSignal(playbackId) != null
