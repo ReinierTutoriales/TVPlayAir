@@ -2,6 +2,9 @@ package com.tvplayair.receiver.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -24,11 +27,19 @@ internal fun ByteArray.artworkKey(): ArtworkKey {
 /** [backdrop] is a small blurred copy, dark enough for white text. [accent] is light enough for dark icons. */
 internal data class UniformArtwork(val image: ImageBitmap, val backdrop: ImageBitmap, val accent: Color)
 
+internal const val MAX_ARTWORK_DECODED_PIXELS_FACTOR = 4L
+
 internal fun calculateInSampleSize(width: Int, height: Int, targetPixels: Int): Int {
     if (width <= 0 || height <= 0 || targetPixels <= 0) return 1
     var sampleSize = 1
     val minSide = min(width, height)
     while (minSide / (sampleSize * 2) >= targetPixels) {
+        sampleSize *= 2
+    }
+    val maxDecodedPixels = MAX_ARTWORK_DECODED_PIXELS_FACTOR * targetPixels.toLong() * targetPixels.toLong()
+    while ((width / sampleSize).toLong() * (height / sampleSize).toLong() > maxDecodedPixels &&
+        sampleSize < (1 shl 30)
+    ) {
         sampleSize *= 2
     }
     return sampleSize
@@ -42,18 +53,45 @@ internal fun calculateCenterCropRect(width: Int, height: Int): IntArray {
     return intArrayOf(left, top, square)
 }
 
+private fun decodeSquareRegion(bytes: ByteArray, width: Int, height: Int, targetPixels: Int): Bitmap? {
+    if (width == height) return null
+    val crop = calculateCenterCropRect(width, height)
+    val side = crop[2]
+    if (side <= 0) return null
+    val region = Rect(crop[0], crop[1], crop[0] + side, crop[1] + side)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = calculateInSampleSize(side, side, targetPixels)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoder = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
+        } else {
+            @Suppress("DEPRECATION")
+            BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+        }
+    }.getOrNull() ?: return null
+    return try {
+        runCatching { decoder.decodeRegion(region, options) }.getOrNull()
+    } finally {
+        decoder.recycle()
+    }
+}
+
 internal fun decodeUniformArtwork(bytes: ByteArray, targetPixels: Int): UniformArtwork? {
     if (bytes.isEmpty() || targetPixels <= 0) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-    val options = BitmapFactory.Options().apply {
-        inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetPixels)
-        inJustDecodeBounds = false
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-    }
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val decoded = decodeSquareRegion(bytes, bounds.outWidth, bounds.outHeight, targetPixels) ?: run {
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetPixels)
+            inJustDecodeBounds = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    } ?: return null
     val squareBitmap = normalizeSquareBitmap(decoded, targetPixels)
     val pixels = smallPixels(squareBitmap)
     val backdrop = Bitmap.createBitmap(

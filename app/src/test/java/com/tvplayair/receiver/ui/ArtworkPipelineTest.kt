@@ -44,6 +44,29 @@ class ArtworkPipelineTest {
     }
 
     @Test
+    fun panoramicArtworkBoundsTotalDecodedPixels() {
+        val target = 1_080
+        val maxPixels = MAX_ARTWORK_DECODED_PIXELS_FACTOR * target.toLong() * target.toLong()
+        for ((width, height) in listOf(
+            2_048 to 2_048,
+            8_192 to 2_048,
+            16_384 to 1_080,
+            1_080 to 16_384,
+            16_384 to 4_096
+        )) {
+            val sample = calculateInSampleSize(width, height, target)
+            assertTrue("sample=$sample must be power of two", sample > 0 && (sample and (sample - 1)) == 0)
+            val decodedPixels = (width / sample).toLong() * (height / sample).toLong()
+            assertTrue(
+                "${width}x$height with sample=$sample decoded $decodedPixels px > $maxPixels px",
+                decodedPixels <= maxPixels
+            )
+        }
+        assertEquals(2, calculateInSampleSize(8_192, 2_048, target))
+        assertEquals(2, calculateInSampleSize(16_384, 1_080, target))
+    }
+
+    @Test
     fun backdropKeepsTheColorsOfTheCoverAndTheTextReadable() {
         val side = 48
         // Red on the left and blue on the right.
