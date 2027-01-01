@@ -5,7 +5,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -247,7 +247,7 @@ internal fun TvMediaControl(
     corner: Dp = height / 2
 ) {
     // The form changes with the state, with the quick spring of Material 3 Expressive.
-    val rounding by animateDpAsState(corner, spring(dampingRatio = 0.6f, stiffness = 800f), label = "corner")
+    val rounding by animateDpAsState(corner, MotionScheme.expressive().fastSpatialSpec(), label = "corner")
     val shape = RoundedCornerShape(rounding.coerceAtLeast(0.dp))
     IconButton(
         onClick = onClick,

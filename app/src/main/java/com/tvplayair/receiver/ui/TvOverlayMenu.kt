@@ -158,7 +158,9 @@ fun TvOverlayMenu(
 internal class SeekPreview(
     private val telemetry: DirectPlaybackTelemetry,
     // Not only its value: the next press can come before the screen is drawn again.
-    private val pendingSec: MutableState<Double?>
+    private val pendingSec: MutableState<Double?>,
+    private val dispatched: MutableState<Boolean> = mutableStateOf(false),
+    private val send: (Double) -> Unit = {}
 ) {
     val positionSec: Double get() = pendingSec.value ?: telemetry.positionSec
 
@@ -167,7 +169,16 @@ internal class SeekPreview(
     }
 
     fun seekTo(positionSec: Double) {
+        if (pendingSec.value == positionSec) return
+        dispatched.value = false
         pendingSec.value = positionSec
+    }
+
+    fun commit() {
+        val target = pendingSec.value ?: return
+        if (dispatched.value) return
+        dispatched.value = true
+        send(target)
     }
 }
 
@@ -175,15 +186,20 @@ internal class SeekPreview(
 private fun rememberSeekPreview(playbackId: Long, telemetry: DirectPlaybackTelemetry, onSeekTo: (Double) -> Unit): SeekPreview {
     // Two items can have the same duration. A live window can change length within one item.
     val pending = remember(playbackId, telemetry.canSeek) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(playbackId, pending.value) {
+    val dispatched = remember(playbackId, telemetry.canSeek) { mutableStateOf(false) }
+    val preview = SeekPreview(telemetry, pending, dispatched, onSeekTo)
+    LaunchedEffect(playbackId, pending.value, dispatched.value) {
         val target = pending.value ?: return@LaunchedEffect
-        delay(300)
-        onSeekTo(target)
-        // Keep the target on screen until the player reports its new position.
-        delay(1_200)
-        pending.value = null
+        if (!dispatched.value) {
+            // Some remotes lose KeyUp when focus changes.
+            delay(300)
+            if (pending.value == target) preview.commit()
+        } else {
+            delay(1_200)
+            if (pending.value == target && dispatched.value) pending.value = null
+        }
     }
-    return SeekPreview(telemetry, pending)
+    return preview
 }
 
 private val DirectPlaybackTelemetry.hasDuration: Boolean
@@ -314,6 +330,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
                 else -> return@onPreviewKeyEvent false
             }
             if (event.type == KeyEventType.KeyDown) seek.step(direction, event.nativeKeyEvent.repeatCount)
+            if (event.type == KeyEventType.KeyUp) seek.commit()
             true
         }.onFocusChanged { focused = it.isFocused }.focusable()
     } else Modifier
@@ -325,6 +342,7 @@ private fun PlaybackProgress(telemetry: DirectPlaybackTelemetry, seek: SeekPrevi
                 setProgress { fraction ->
                     if (!fraction.isFinite()) false else {
                         seek.seekTo(fraction.coerceIn(0f, 1f) * telemetry.durationSec)
+                        seek.commit()
                         true
                     }
                 }
