@@ -7,8 +7,8 @@ import xml.etree.ElementTree as ET
 PACKAGE = "com.tvplayair.receiver"
 
 
-def shell(*args):
-    return subprocess.check_output(["adb", "shell", *args], text=True)
+def shell(*args, timeout=20):
+    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=timeout)
 
 
 def press(key):
@@ -17,22 +17,40 @@ def press(key):
 
 
 def screen(name):
-    Path(name + ".png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+    sdk = int(shell("getprop", "ro.build.version.sdk").strip() or "0")
+    target = Path(name + ".png")
+    if sdk < 26:
+        remote = f"/data/local/tmp/{name}.png"
+        shell("screencap", "-p", remote)
+        subprocess.run(["adb", "pull", remote, str(target)], check=True, stdout=subprocess.DEVNULL, timeout=20)
+    else:
+        target.write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20))
 
 
 def expect_focus(label, value=None):
-    shell("uiautomator", "dump", "/sdcard/menu.xml")
-    root = ET.fromstring(shell("cat", "/sdcard/menu.xml"))
     focused = []
-    for node in root.iter("node"):
-        if node.get("focused") != "true":
+    for _ in range(6):
+        focused = []
+        try:
+            shell("rm", "-f", "/sdcard/menu.xml")
+            shell("uiautomator", "dump", "/sdcard/menu.xml")
+            root = ET.fromstring(shell("cat", "/sdcard/menu.xml"))
+        except (subprocess.SubprocessError, ET.ParseError):
+            time.sleep(0.5)
             continue
-        texts = " ".join(child.get("text", "") + " " + child.get("content-desc", "") for child in node.iter())
-        focused.append(texts)
-        if label in texts and (value is None or any(child.get("text") == value for child in node.iter())):
-            print("OK", texts.strip(), flush=True)
-            return
-    screen("menu-failure")
+        for node in root.iter("node"):
+            if node.get("focused") != "true":
+                continue
+            texts = " ".join(child.get("text", "") + " " + child.get("content-desc", "") for child in node.iter())
+            focused.append(texts)
+            if label in texts and (value is None or any(child.get("text") == value for child in node.iter())):
+                print("OK", texts.strip(), flush=True)
+                return
+        time.sleep(0.4)
+    try:
+        screen("menu-failure")
+    except subprocess.SubprocessError:
+        pass
     raise AssertionError(f"Expected {label} {value or ''}, focused {focused}")
 
 

@@ -95,28 +95,43 @@ class MirrorTv(Tv):
 
     def _watch(self):
         # Android 7 loses bytes of a screenshot that goes straight to adb.
-        by_file = int(shell("getprop ro.build.version.sdk")) < 26
+        by_file = int(shell("getprop ro.build.version.sdk") or "0") < 26
         while self.recording:
             if by_file:
-                shell("screencap /data/local/tmp/tv.raw")
+                shell("screencap /data/local/tmp/tv.raw", timeout=15)
                 at = time.monotonic()
                 with tempfile.NamedTemporaryFile() as copy:
-                    adb("pull", "/data/local/tmp/tv.raw", copy.name)
+                    adb("pull", "/data/local/tmp/tv.raw", copy.name, timeout=15)
                     raw = Path(copy.name).read_bytes()
             else:
                 capture = subprocess.Popen(["adb", "exec-out", "screencap"], stdout=subprocess.PIPE,
                                            stderr=subprocess.DEVNULL)
-                head = capture.stdout.read(16)
-                # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
-                at = time.monotonic()
-                raw = head + capture.stdout.read()
-                capture.wait()
-            self.copies.append(time.monotonic() - at)
+                timed_out = threading.Event()
+                # Android 9 can stall screencap during launcher transitions; kill it so recording continues.
+                watchdog = threading.Timer(15.0, lambda: (timed_out.set(), capture.kill()))
+                watchdog.start()
+                try:
+                    head = capture.stdout.read(16)
+                    # The TV has taken the picture by now. Copying all of it can take a second on a slow computer.
+                    at = time.monotonic()
+                    raw = head + capture.stdout.read()
+                    capture.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    capture.kill()
+                    capture.wait()
+                    raw = b""
+                finally:
+                    watchdog.cancel()
+                if timed_out.is_set():
+                    continue
             if len(raw) < 16:
                 continue
-            width, height = np.frombuffer(raw, "<u4", 2)
-            frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
-            frame = frame.reshape(height, width, 4)
+            width, height = (int(v) for v in np.frombuffer(raw, "<u4", 2))
+            pixels = width * height * 4
+            if width <= 0 or height <= 0 or len(raw) < pixels + 12:
+                continue
+            self.copies.append(time.monotonic() - at)
+            frame = np.frombuffer(raw, np.uint8, pixels, len(raw) - pixels).reshape(height, width, 4)
             name, number = self._mirror(frame[:, :, :3])
             if not name:
                 x, y = int(width * 0.12), int(height * 0.6)
@@ -363,7 +378,10 @@ def main():
         (options.out / "logcat.txt").write_bytes(adb("logcat", "-d", "-v", "time"))
 
     print("--- how the TV follows the phone")
-    print(f"Copying a screenshot took {np.median(tv.copies):.2f}s, at most {max(tv.copies):.2f}s")
+    if tv.copies:
+        print(f"Copying a screenshot took {np.median(tv.copies):.2f}s, at most {max(tv.copies):.2f}s")
+    else:
+        print("Copying a screenshot: no screenshots were captured")
     for name, began, start_at, end_at, shown, lag, still_picture, blocked, error in phases:
         samples = [sample for sample in tv.numbers if start_at <= sample[0] < end_at]
         whole = [(at, at - shown[number], number) for at, state, number in samples if number in shown]

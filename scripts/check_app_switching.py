@@ -32,12 +32,15 @@ COLORS = {"red": (224, 40, 40), "green": (30, 170, 60), "blue": (40, 60, 230), "
 MEDIA_PORT = 18_000
 
 
-def adb(*arguments, **options):
-    return subprocess.run(["adb", *arguments], capture_output=True, check=False, **options).stdout
+def adb(*arguments, timeout=30, **options):
+    try:
+        return subprocess.run(["adb", *arguments], capture_output=True, check=False, timeout=timeout, **options).stdout
+    except subprocess.TimeoutExpired:
+        return b""
 
 
-def shell(command):
-    return adb("shell", command).decode(errors="replace")
+def shell(command, timeout=30):
+    return adb("shell", command, timeout=timeout).decode(errors="replace")
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
@@ -106,12 +109,14 @@ class Tv:
     def _watch(self):
         while self.recording:
             at = time.monotonic()
-            raw = adb("exec-out", "screencap")
+            raw = adb("exec-out", "screencap", timeout=15)
             if len(raw) < 16:
                 continue
-            width, height = np.frombuffer(raw, "<u4", 2)
-            frame = np.frombuffer(raw, np.uint8, width * height * 4, len(raw) - int(width * height * 4))
-            frame = frame.reshape(height, width, 4)
+            width, height = (int(v) for v in np.frombuffer(raw, "<u4", 2))
+            pixels = width * height * 4
+            if width <= 0 or height <= 0 or len(raw) < pixels + 12:
+                continue
+            frame = np.frombuffer(raw, np.uint8, pixels, len(raw) - pixels).reshape(height, width, 4)
             # A point inside the cover that shows only the background on the standby screen.
             x, y = int(width * 0.12), int(height * 0.6)
             color = frame[y:y + 8, x:x + 8, :3].reshape(-1, 3).mean(axis=0)
