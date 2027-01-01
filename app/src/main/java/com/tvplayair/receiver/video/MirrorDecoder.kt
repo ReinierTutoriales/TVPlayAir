@@ -318,7 +318,9 @@ class MirrorDecoder(
         val bufferInfo = MediaCodec.BufferInfo()
         val frameClock = MirrorFrameClock(audioClockOffsetNs)
         val inDecoder = PicturesInDecoder()
-        val replay = MirrorReplay()
+        // A recreated decoder has no previous timestamp. Rebuild references from past packets
+        // without pacing them as live video. A last, stationary picture remains visible.
+        val replay = MirrorReplay(System.nanoTime())
         val generation = run.stream.generation
         var activeCodec = codec
         var lastFailedCodec: String? = null
@@ -837,6 +839,7 @@ internal class MirrorOutputWatchdog(private val elapsedMs: () -> Long) {
     /** A long mirroring takes seconds to decode again from its last key frame. That is progress, not a failure. */
     @Synchronized
     fun onReplayed() {
+        if (firstFrameDeadlineMs != null) firstFrameDeadlineMs = elapsedMs() + RECOVERY_TIMEOUT_MS
         if (recoveryStartedMs != null) recoveryStartedMs = elapsedMs()
     }
 

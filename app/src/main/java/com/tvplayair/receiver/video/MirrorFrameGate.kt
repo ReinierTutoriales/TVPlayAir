@@ -51,8 +51,7 @@ class MirrorFrameGate {
 }
 
 /** The transport preserves the local arrival time when it sends a key frame and its history again. */
-internal class MirrorReplay {
-    private var newestArrivalNs = 0L
+internal class MirrorReplay(private var newestArrivalNs: Long = 0L) {
 
     fun decodeOnly(arrivalNs: Long, flags: Int): Boolean {
         if (arrivalNs <= 0 || flags and MirrorFrameGate.FLAG_CODEC_CONFIG != 0) return false
