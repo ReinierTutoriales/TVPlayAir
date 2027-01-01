@@ -415,7 +415,7 @@ def main():
             # picture to the screen. The screenshots prove that they show. The first report includes the start of the sound.
             last = paces.get(part, [])[1:]
             good = sum(int(pace["sent"]) for pace in last) >= 200 and all(
-                ("60" in part or (int(pace["sent"]) >= 0.9 * int(pace["received"]) and int(pace["sentJitterMs"]) <= 25))
+                int(pace["sent"]) >= 0.9 * int(pace["received"]) and int(pace["sentJitterMs"]) <= 25
                 and abs(int(pace.get("sentBehindSoundMs", 999))) <= 100 for pace in last)
             check.expect(f"{part}: the picture keeps the rhythm of the phone and of its sound", good, str(last))
     failures = check.report()
