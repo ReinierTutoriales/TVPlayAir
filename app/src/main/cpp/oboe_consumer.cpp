@@ -17,7 +17,7 @@ OboeConsumer::~OboeConsumer() {
 }
 
 bool OboeConsumer::start(uint32_t generationId, bool discardInterruptedAudio) {
-    std::lock_guard<std::mutex> lock(streamMutex_);
+    std::unique_lock<std::mutex> lock(streamMutex_);
     pipeline_.setGenerationId(generationId);
     if (stream_ && running_.load(std::memory_order_acquire)) {
         return true;
@@ -25,8 +25,16 @@ bool OboeConsumer::start(uint32_t generationId, bool discardInterruptedAudio) {
     if (stream_) {
         auto staleStream = std::move(stream_);
         running_.store(false, std::memory_order_release);
+        // Close outside streamMutex_ to avoid deadlocking with onErrorAfterClose().
+        lock.unlock();
         staleStream->requestStop();
         staleStream->close();
+        staleStream.reset();
+        lock.lock();
+        pipeline_.setGenerationId(generationId);
+        if (stream_ && running_.load(std::memory_order_acquire)) {
+            return true;
+        }
     }
     pipeline_.reset();
     if (discardInterruptedAudio) {
@@ -40,7 +48,7 @@ bool OboeConsumer::start(uint32_t generationId, bool discardInterruptedAudio) {
                             discarded, generationId);
     }
     shouldRun_.store(true, std::memory_order_release);
-    if (!openAndStartLocked()) {
+    if (!openAndStartLocked(lock)) {
         shouldRun_.store(false, std::memory_order_release);
         return false;
     }
@@ -137,7 +145,7 @@ oboe::Result OboeConsumer::openWithFallbackLocked(
     return result;
 }
 
-bool OboeConsumer::openAndStartLocked() {
+bool OboeConsumer::openAndStartLocked(std::unique_lock<std::mutex>& lock) {
     std::shared_ptr<oboe::AudioStream> newStream;
     const oboe::Result openResult = openWithFallbackLocked(newStream);
     if (openResult != oboe::Result::OK || !newStream) {
@@ -191,6 +199,7 @@ bool OboeConsumer::openAndStartLocked() {
 
     submittedFrames_ = 0;
     anchorSenderTimeUs_.store(0);
+    anchorAppliedOffsetFrames_.store(0);
     const oboe::Result startResult = newStream->requestStart();
     if (startResult != oboe::Result::OK) {
         __android_log_print(
@@ -198,8 +207,11 @@ bool OboeConsumer::openAndStartLocked() {
             kLogTag,
             "Oboe requestStart failed: %s",
             oboe::convertToText(startResult));
-        newStream->close();
         running_.store(false, std::memory_order_release);
+        lock.unlock();
+        newStream->close();
+        newStream.reset();
+        lock.lock();
         return false;
     }
 
@@ -217,6 +229,7 @@ oboe::DataCallbackResult OboeConsumer::onAudioReady(
     anchorSenderTimeUs_.store(timing.senderTimeUs);
     anchorFrame_.store(submittedFrames_ + timing.outputFrame);
     anchorGeneration_.store(timing.generation);
+    anchorAppliedOffsetFrames_.store(timing.appliedOffsetFrames);
     anchorSequence_.fetch_add(1);
     submittedFrames_ += numFrames;
     return oboe::DataCallbackResult::Continue;
@@ -232,6 +245,7 @@ int64_t OboeConsumer::senderClockOffsetNs() {
     const int64_t senderTimeUs = anchorSenderTimeUs_.load();
     const int64_t frame = anchorFrame_.load();
     const uint32_t generation = anchorGeneration_.load();
+    const int32_t appliedOffsetFrames = anchorAppliedOffsetFrames_.load();
     if (before != anchorSequence_.load() || senderTimeUs <= 0 ||
         generation != pipeline_.generationId()) return INT64_MIN;
 
@@ -243,7 +257,7 @@ int64_t OboeConsumer::senderClockOffsetNs() {
     if (frames < -kAudioSampleRate / 2 || frames > kAudioSampleRate / 2) return INT64_MIN;
     // The offset of the settings moves the sound against the picture, so the picture must not follow it.
     return hardwareNs + frames * INT64_C(1000000000) / kAudioSampleRate - senderTimeUs * 1000 -
-        static_cast<int64_t>(pipeline_.targetOffsetMs()) * 1000000;
+        static_cast<int64_t>(appliedOffsetFrames) * INT64_C(1000000000) / kAudioSampleRate;
 }
 
 void OboeConsumer::onErrorBeforeClose(oboe::AudioStream* /* oboeStream */, oboe::Result error) {
@@ -262,7 +276,7 @@ void OboeConsumer::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result
         "Oboe stream error after close (%s); attempting route recovery",
         oboe::convertToText(error));
 
-    std::lock_guard<std::mutex> lock(streamMutex_);
+    std::unique_lock<std::mutex> lock(streamMutex_);
     if (stream_ && stream_.get() != oboeStream) {
         return;
     }
@@ -275,7 +289,7 @@ void OboeConsumer::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result
     pipeline_.reset();
     // PCM queued while the route was down would otherwise stay as permanent extra latency.
     ring_.discardPending();
-    if (openAndStartLocked()) {
+    if (openAndStartLocked(lock)) {
         __android_log_print(ANDROID_LOG_INFO, kLogTag, "Oboe stream recovered successfully");
     } else {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Oboe stream recovery failed");

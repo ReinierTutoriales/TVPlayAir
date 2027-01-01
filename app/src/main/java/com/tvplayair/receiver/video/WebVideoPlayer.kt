@@ -499,6 +499,7 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
             exo.setVideoSurfaceView(surface)
             reportVideoSize(video.playbackId, exo.videoSize)
             reportAudioReady(exo)
+            if (surface.holder.surface.isValid) reportPausedReady(exo)
             return true
         }
         releaseSystemControls()
@@ -530,14 +531,18 @@ class WebVideoPlayer(context: Context) : DirectVideoEngine {
         prepareStartedMs = SystemClock.elapsedRealtime()
         player?.let { exo ->
             reportAudioReady(exo)
-            val id = playbackId
-            if (id != null &&
-                exo.currentMediaItem?.mediaId == id.toString() &&
-                exo.playbackState == Player.STATE_READY &&
-                !exo.playWhenReady
-            ) {
-                viewCallbacks?.onMediaReady(id)
-            }
+            reportPausedReady(exo)
+        }
+    }
+
+    private fun reportPausedReady(exo: ExoPlayer) {
+        val id = playbackId
+        if (id != null &&
+            exo.currentMediaItem?.mediaId == id.toString() &&
+            exo.playbackState == Player.STATE_READY &&
+            !exo.playWhenReady
+        ) {
+            viewCallbacks?.onMediaReady(id)
         }
     }
 

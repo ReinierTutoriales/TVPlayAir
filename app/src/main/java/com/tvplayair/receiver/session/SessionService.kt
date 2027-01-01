@@ -147,8 +147,16 @@ class SessionService : Service() {
                     clearDirectPlayback()
                     if (!mirrorProjectionActive) requestProjection()
                     mirrorProjectionActive = true
+                    // Mirror companion audio can arrive before the first TCP video config while direct video was active.
+                    if (audioSuperseded && activeAudioGeneration != null) {
+                        audioSuperseded = false
+                        val gen = activeAudioGeneration!!
+                        runCatching { callback?.onAudioStreamStarted(gen) }
+                    }
+                    connectRemote()
                 }
                 runCatching { callback?.let { config.sendTo(it, opensProjection) } }
+                if (opensProjection) callback?.let(::sendAudioControlsAvailability)
             }
         }
 
@@ -160,6 +168,7 @@ class SessionService : Service() {
                 directPlayback = video
                 mirrorProjectionActive = false
                 if (isNewPlayback) {
+                    videoRemote = null
                     presentedAudioGeneration?.let { generation ->
                         runCatching { callback?.onAudioStreamStopped(generation) }
                     }
@@ -191,6 +200,7 @@ class SessionService : Service() {
             clientName: String, dacpId: String, activeRemote: String, address: InetAddress?
         ) {
             synchronized(callbackLock) {
+                if (directPlayback == null) return
                 val remote = RaopRemote(dacpId, activeRemote, address)
                 if (remote == videoRemote) return
                 videoRemote = remote
@@ -264,6 +274,7 @@ class SessionService : Service() {
                 audioSuperseded = false
                 val generation = activeAudioGeneration ?: return
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=raop generation=$generation event=takeover")
+                connectRemote()
                 if (callback == null) playAudioWithoutScreen()
                 requestProjection()
                 callback?.let { target ->
@@ -305,7 +316,7 @@ class SessionService : Service() {
                     }
                     releasePlayer()
                     callback = cb
-                    holdPlayer(cb)
+                    if (!holdPlayer(cb)) return
                 }
                 runCatching { cb.onReceiverAvailability(receiverAvailability.ordinal) }
                 presentedAudioGeneration?.let { runCatching { cb.onAudioStreamStarted(it) } }
@@ -407,7 +418,7 @@ class SessionService : Service() {
                         callback?.asBinder() == owner && if (audioGeneration == 0) {
                             videoId != null && directPlayback?.playbackId == videoId
                         } else {
-                            activeAudioGeneration == audioGeneration && directPlayback == null
+                            presentedAudioGeneration == audioGeneration && directPlayback == null
                         }
                     }
                 }
@@ -479,7 +490,7 @@ class SessionService : Service() {
     }
 
     /** Call with [callbackLock] held. */
-    private fun holdPlayer(target: ITvPlayCallback) {
+    private fun holdPlayer(target: ITvPlayCallback): Boolean {
         val death = IBinder.DeathRecipient {
             synchronized(callbackLock) {
                 if (callback?.asBinder() != target.asBinder()) return@DeathRecipient
@@ -487,7 +498,14 @@ class SessionService : Service() {
                 if (presentedAudioGeneration != null) playAudioWithoutScreen()
             }
         }
-        runCatching { target.asBinder().linkToDeath(death, 0) }.onSuccess { callbackDeath = death }
+        val linked = runCatching { target.asBinder().linkToDeath(death, 0) }
+            .onSuccess { callbackDeath = death }
+            .isSuccess
+        if (!linked) {
+            releasePlayer()
+            if (presentedAudioGeneration != null) playAudioWithoutScreen()
+            return false
+        }
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
             override fun onServiceDisconnected(name: ComponentName?) = Unit
@@ -500,6 +518,7 @@ class SessionService : Service() {
             )
         }.getOrDefault(false)
         if (!bound) Log.w(PLAYBACK_DIAGNOSTICS_TAG, "Unable to keep the player process active")
+        return true
     }
 
     /** Call with [callbackLock] held. */
@@ -530,6 +549,7 @@ class SessionService : Service() {
     /** Call with [callbackLock] held. */
     private fun clearDirectPlayback() {
         directPlayback = null
+        videoRemote = null
         // Only audio that was already open must prove that it is wanted. New audio shows at once.
         if (activeAudioGeneration == null) audioSuperseded = false
     }
@@ -538,9 +558,9 @@ class SessionService : Service() {
     private fun connectRemote() {
         val audioRemote = latestNowPlaying?.remote
         val remote = when {
-            directPlayback != null -> videoRemote ?: audioRemote
-            latestNowPlaying != null -> audioRemote
-            else -> videoRemote
+            directPlayback != null -> videoRemote
+            !audioSuperseded && (activeAudioGeneration != null || latestNowPlaying != null) -> audioRemote
+            else -> null
         }
         if (remote == null || DacpRequestBuilder.expectedServiceName(remote.dacpId) == null) {
             dacpController.onClientDisconnected()

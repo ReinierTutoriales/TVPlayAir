@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -54,11 +56,19 @@ internal fun TvStandbyScreen(
     onToggleAutoOpenVisual: () -> Unit,
     onOpenMenu: () -> Unit
 ) {
+    val nameCard = remember { FocusRequester() }
     val accessCard = remember { FocusRequester() }
     val settingsCard = remember { FocusRequester() }
+    val lastCard = remember { mutableStateOf<FocusRequester?>(null) }
+    // Capture the target before Android auto-focuses the first available card during layout.
+    val target = remember(interactive) {
+        lastCard.value ?: if (state.overlayAccessGranted) settingsCard else accessCard
+    }
+    fun Modifier.cardFocus(card: FocusRequester) = focusRequester(card).onFocusChanged {
+        if (interactive && it.isFocused) lastCard.value = card
+    }
     LaunchedEffect(interactive) {
-        // A missing permission is the first thing to solve.
-        if (interactive) (if (state.overlayAccessGranted) settingsCard else accessCard).requestFocus()
+        if (interactive) target.requestFocus()
     }
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -129,7 +139,7 @@ internal fun TvStandbyScreen(
                 detail = state.receiverName,
                 interactive = interactive,
                 onClick = onCycleReceiverName,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).cardFocus(nameCard)
             )
             StandbyCard(
                 icon = R.drawable.ic_tv_open,
@@ -147,7 +157,7 @@ internal fun TvStandbyScreen(
                 detail = stringResource(state.autoOpenSettingText),
                 interactive = interactive,
                 onClick = onToggleAutoOpenVisual,
-                modifier = Modifier.weight(1f).focusRequester(accessCard)
+                modifier = Modifier.weight(1f).cardFocus(accessCard)
             )
             StandbyCard(
                 icon = R.drawable.ic_tv_settings,
@@ -157,7 +167,7 @@ internal fun TvStandbyScreen(
                 detail = stringResource(R.string.standby_settings_detail),
                 interactive = interactive,
                 onClick = onOpenMenu,
-                modifier = Modifier.weight(1f).focusRequester(settingsCard)
+                modifier = Modifier.weight(1f).cardFocus(settingsCard)
             )
         }
     }

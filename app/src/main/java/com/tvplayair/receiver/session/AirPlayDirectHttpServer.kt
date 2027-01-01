@@ -55,8 +55,10 @@ class AirPlayDirectHttpServer(
     private val idleTelemetry = DirectPlaybackTelemetry(0.0, 0.0, 0f, isPlaying = false, isBuffering = false)
     private val latestTelemetry = AtomicReference(idleTelemetry)
     private var currentItem: ParsedDirectPlayRequest? = null
+    private var currentItemOwner: AirPlayPlaybackEvents.SessionKey? = null
     /** The item that played to its end. A sender that loops it only sends a new position. */
     private var endedItem: ParsedDirectPlayRequest? = null
+    private var endedItemOwner: AirPlayPlaybackEvents.SessionKey? = null
     private val clientExecutor = ThreadPoolExecutor(
         4,
         24,
@@ -91,6 +93,7 @@ class AirPlayDirectHttpServer(
                 if (!socket.isClosed) {
                     if (opensProjection) {
                         endedItem = null
+                        endedItemOwner = null
                         playbackEvents.openMirror { id ->
                             Log.i(PLAYBACK_DIAGNOSTICS_TAG,
                                 "route=direct id=$id event=handoff next=mirror generation=$generation")
@@ -122,6 +125,7 @@ class AirPlayDirectHttpServer(
         if (!audioTakeover.claim(decision)) return@synchronized
         val playing = playbackEvents.playingId()
         endedItem = null
+        endedItemOwner = null
         if (playing != null) {
             playbackEvents.yieldToAudio(playing) { id ->
                 Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=handoff next=raop")
@@ -139,7 +143,7 @@ class AirPlayDirectHttpServer(
         mirrorReceiver = mirrorReceiver,
         connectionCrypto = ::newConnectionCrypto,
         sharedGenerationId = generationId,
-        httpConnectionHandler = ::handleHttpConnection,
+        httpConnectionHandler = ::handleHttpStep,
         onPcm = { peak, durationMs ->
             audioTakeover.onPcm(peak, durationMs)?.let { decision ->
                 // Leave the UDP thread, which holds the decoder lock.
@@ -214,19 +218,28 @@ class AirPlayDirectHttpServer(
             val last = latestTelemetry.get()
             val keepsItem = endedNaturally && last.durationSec > 0.0 && last.livePositionSec == null
             endedItem = currentItem.takeIf { keepsItem }
+            endedItemOwner = currentItemOwner.takeIf { keepsItem }
             latestTelemetry.set(if (keepsItem) AirPlayPlaybackInfoFormatter.ended(last) else idleTelemetry)
             audioTakeover.onVideoEnded()
         }
     }
 
-    private fun forgetEndedItem() = synchronized(playbackEvents) {
+    private fun forgetEndedItem(sessionKey: AirPlayPlaybackEvents.SessionKey? = null) = synchronized(playbackEvents) {
+        if (sessionKey != null && !ownsEndedItem(sessionKey)) return@synchronized
         if (endedItem != null) latestTelemetry.set(idleTelemetry)
         endedItem = null
+        endedItemOwner = null
+    }
+
+    private fun ownsEndedItem(sessionKey: AirPlayPlaybackEvents.SessionKey): Boolean {
+        val owner = endedItemOwner ?: return false
+        return owner.peer == sessionKey.peer && (sessionKey.appleSessionId == null || owner == sessionKey)
     }
 
     private fun restartEndedItem(sessionKey: AirPlayPlaybackEvents.SessionKey, position: Double): Boolean =
         synchronized(playbackEvents) {
             val item = endedItem ?: return false
+            if (!ownsEndedItem(sessionKey)) return false
             if (position >= latestTelemetry.get().durationSec - 1.0) return false
             startDirectPlayback(sessionKey, item.copy(startPosition = position), explicit = false)
         }
@@ -263,7 +276,32 @@ class AirPlayDirectHttpServer(
         enableSenderKeepAlive(client)
         client.use { sock ->
             newConnectionCrypto().use { crypto ->
-                handleHttpConnection(sock, BufferedInputStream(sock.getInputStream()), crypto)
+                val input = BufferedInputStream(sock.getInputStream())
+                var nextHeader: String? = null
+                var modeIsRtsp = false
+                var usedRtsp = false
+                var rtspEndReason = "rtsp_server_stopped"
+                activeSockets.add(sock)
+                try {
+                    while (running.get()) {
+                        if (modeIsRtsp) {
+                            usedRtsp = true
+                            val step = raopRtspServer.handleConnectionStep(sock, input, crypto, nextHeader)
+                            rtspEndReason = step.endReason
+                            nextHeader = step.httpHandoffHeader
+                            if (nextHeader == null) break
+                            modeIsRtsp = false
+                        } else {
+                            nextHeader = handleHttpStep(sock, input, crypto, nextHeader)
+                            if (nextHeader == null) break
+                            modeIsRtsp = true
+                        }
+                    }
+                } finally {
+                    if (usedRtsp) raopRtspServer.finishControlSession(crypto, rtspEndReason)
+                    activeSockets.remove(sock)
+                    if (latestControlSocket === sock) latestControlSocket = null
+                }
             }
         }
     }
@@ -275,19 +313,19 @@ class AirPlayDirectHttpServer(
     private val currentRequestProtocol = ThreadLocal<String>()
     private val currentRequestCSeq = ThreadLocal<String?>()
 
-    internal fun handleHttpConnection(
+    internal fun handleHttpStep(
         sock: Socket,
         input: BufferedInputStream,
         crypto: AirPlayConnectionCrypto,
         firstHeader: String? = null
-    ) {
+    ): String? {
         sock.soTimeout = CLIENT_SO_TIMEOUT_MS
         sock.tcpNoDelay = true
         val output = sock.getOutputStream()
         val peer = sock.inetAddress?.hostAddress ?: "unknown"
         var pendingHeader = firstHeader
         var awaitingNextFcupRequest = false
-        activeSockets.add(sock)
+        val addedSocket = activeSockets.add(sock)
         try {
             while (running.get()) {
                 val headerText = pendingHeader
@@ -303,89 +341,91 @@ class AirPlayDirectHttpServer(
                     ?: break
                 pendingHeader = null
 
-            val firstLine = headerText.substringBefore("\r\n")
-            if (RtspMessageParser.isRtspRequestLine(firstLine) &&
-                !RaopRtspServer.isDirectVideoControlRequest(firstLine)
-            ) {
-                raopRtspServer.handleConnection(sock, input, crypto, headerText)
-                return
-            }
-            val lines = headerText.split("\r\n")
-            if (lines.isEmpty()) break
-
-            val requestParts = lines[0].split(' ')
-            if (requestParts.size < 2) break
-            val method = requestParts[0].uppercase(Locale.US)
-            val fullPath = requestParts[1]
-            val path = fullPath.substringBefore('?')
-
-            val headers = mutableMapOf<String, String>()
-            for (i in 1 until lines.size) {
-                val line = lines[i]
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase(Locale.US)] =
-                        line.substring(colon + 1).trim()
+                val firstLine = headerText.substringBefore("\r\n")
+                if (RtspMessageParser.isRtspRequestLine(firstLine) &&
+                    !RaopRtspServer.isDirectVideoControlRequest(firstLine)
+                ) {
+                    return headerText
                 }
-            }
+                val lines = headerText.split("\r\n")
+                if (lines.isEmpty()) break
 
-            val dacpId = headers["dacp-id"].orEmpty()
-            val activeRemote = headers["active-remote"].orEmpty()
-            val userAgent = headers["user-agent"].orEmpty().ifBlank { "Apple Device" }
-            val contentType = headers["content-type"].orEmpty()
-            val isRtsp = RtspMessageParser.isRtspRequestLine(firstLine)
-            val cseq = headers["cseq"]
-            currentRequestProtocol.set(if (isRtsp) "RTSP/1.0" else "HTTP/1.1")
-            currentRequestCSeq.set(cseq)
-            val contentLength = airPlayContentLength(lines, MAX_BODY_BYTES)
-            if (contentLength == null) {
-                writeResponse(output, 400, "Bad Request")
-                break
-            }
-            val body = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
-            if (body.size != contentLength) break
-            Log.i(TAG, "<- $peer $method $path (proto=${if (isRtsp) "RTSP/1.0" else "HTTP/1.1"} cseq=${cseq ?: "-"} ct=$contentType len=${body.size})")
+                val requestParts = lines[0].split(' ')
+                if (requestParts.size < 2) break
+                val method = requestParts[0].uppercase(Locale.US)
+                val fullPath = requestParts[1]
+                val path = fullPath.substringBefore('?')
 
-            val sessionId = headers["x-apple-session-id"]?.takeIf { value ->
-                value.length in 1..128 && value.all { it in '!'..'~' }
-            }
-            val isLoopback = sock.inetAddress?.isLoopbackAddress == true
-            val sessionKey = AirPlayPlaybackEvents.SessionKey(peer, sessionId)
-            val isControl = !path.startsWith("/__fcup/") && path != "/reverse"
-            if (isControl && playbackEvents.mayControl(sessionKey)) latestControlSocket = sock
-            if (method == "POST" && path == "/reverse") {
-                if (!crypto.pairing.isVerified && !isLoopback) {
-                    Log.w(TAG, "Rejected unverified POST /reverse from $peer")
-                    writeResponse(output, 403, "Forbidden")
-                    return
-                }
-                handleReverseChannel(sock, input, output, sessionKey)
-                return
-            }
-            val keepAlive = !headers["connection"].equals("close", ignoreCase = true)
-            try {
-                dispatchRequest(method, path, fullPath, body, output, sessionKey, crypto, isLoopback, peer)
-                // This request can have started the playback.
-                if (isControl && playbackEvents.mayControl(sessionKey)) {
-                    latestControlSocket = sock
-                    if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
-                        listener.onClientConnected(userAgent, dacpId, activeRemote, sock.inetAddress)
+                val headers = mutableMapOf<String, String>()
+                for (i in 1 until lines.size) {
+                    val line = lines[i]
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        headers[line.substring(0, colon).trim().lowercase(Locale.US)] =
+                            line.substring(colon + 1).trim()
                     }
                 }
-            } finally {
-                currentRequestProtocol.remove()
-                currentRequestCSeq.remove()
-            }
-            if (!keepAlive) break
-            awaitingNextFcupRequest = isLoopback &&
-                method == "GET" && path.startsWith("/__fcup/")
+
+                val dacpId = headers["dacp-id"].orEmpty()
+                val activeRemote = headers["active-remote"].orEmpty()
+                val userAgent = headers["user-agent"].orEmpty().ifBlank { "Apple Device" }
+                val contentType = headers["content-type"].orEmpty()
+                val isRtsp = RtspMessageParser.isRtspRequestLine(firstLine)
+                val cseq = headers["cseq"]
+                currentRequestProtocol.set(if (isRtsp) "RTSP/1.0" else "HTTP/1.1")
+                currentRequestCSeq.set(cseq)
+                val contentLength = airPlayContentLength(lines, MAX_BODY_BYTES)
+                if (contentLength == null) {
+                    writeResponse(output, 400, "Bad Request")
+                    break
+                }
+                val body = if (contentLength > 0) readExactBytes(input, contentLength) else ByteArray(0)
+                if (body.size != contentLength) break
+                Log.i(TAG, "<- $peer $method $path (proto=${if (isRtsp) "RTSP/1.0" else "HTTP/1.1"} cseq=${cseq ?: "-"} ct=$contentType len=${body.size})")
+
+                val sessionId = headers["x-apple-session-id"]?.takeIf { value ->
+                    value.length in 1..128 && value.all { it in '!'..'~' }
+                }
+                val isLoopback = sock.inetAddress?.isLoopbackAddress == true
+                val sessionKey = AirPlayPlaybackEvents.SessionKey(peer, sessionId)
+                val isControl = !path.startsWith("/__fcup/") && path != "/reverse"
+                if (isControl && playbackEvents.mayControl(sessionKey)) latestControlSocket = sock
+                if (method == "POST" && path == "/reverse") {
+                    if (!crypto.pairing.isVerified && !isLoopback) {
+                        Log.w(TAG, "Rejected unverified POST /reverse from $peer")
+                        writeResponse(output, 403, "Forbidden")
+                        return null
+                    }
+                    handleReverseChannel(sock, input, output, sessionKey)
+                    return null
+                }
+                val keepAlive = !headers["connection"].equals("close", ignoreCase = true)
+                try {
+                    dispatchRequest(method, path, fullPath, body, output, sessionKey, crypto, isLoopback, peer)
+                    // This request can have started the playback.
+                    if (isControl && playbackEvents.mayControl(sessionKey)) {
+                        latestControlSocket = sock
+                        if (dacpId.isNotEmpty() && activeRemote.isNotEmpty()) {
+                            listener.onClientConnected(userAgent, dacpId, activeRemote, sock.inetAddress)
+                        }
+                    }
+                } finally {
+                    currentRequestProtocol.remove()
+                    currentRequestCSeq.remove()
+                }
+                if (!keepAlive) break
+                awaitingNextFcupRequest = isLoopback &&
+                    method == "GET" && path.startsWith("/__fcup/")
             }
         } finally {
             currentRequestProtocol.remove()
             currentRequestCSeq.remove()
-            activeSockets.remove(sock)
-            if (latestControlSocket === sock) latestControlSocket = null
+            if (addedSocket) {
+                activeSockets.remove(sock)
+                if (latestControlSocket === sock) latestControlSocket = null
+            }
         }
+        return null
     }
 
     private fun handleReverseChannel(
@@ -464,7 +504,9 @@ class AirPlayDirectHttpServer(
             activeMirrorGeneration = null
         }) { playbackId ->
             currentItem = parsed
+            currentItemOwner = sessionKey
             endedItem = null
+            endedItemOwner = null
             audioTakeover.onVideoStarted()
             fcupRequests.reset(playbackId)
             latestTelemetry.set(idleTelemetry.copy(isBuffering = true))
@@ -476,7 +518,10 @@ class AirPlayDirectHttpServer(
         }
     }
 
-    private fun handleFcupResponsePlist(bodyBytes: ByteArray): Boolean {
+    private fun handleFcupResponsePlist(
+        bodyBytes: ByteArray,
+        sessionKey: AirPlayPlaybackEvents.SessionKey
+    ): Boolean {
         val root = BinaryPlistParser.parse(bodyBytes) as? Map<*, *> ?: return false
         val params = (root["params"] as? Map<*, *>) ?: (root["request"] as? Map<*, *>) ?: root
         val reqId = ((params["FCUP_Response_RequestID"]
@@ -497,6 +542,10 @@ class AirPlayDirectHttpServer(
             ?: params["statusCode"]
             ?: root["FCUP_Response_StatusCode"]) as? Number)?.toInt()?.takeIf { it in 400..599 }
         if (senderStatus != null && identifiedFcupResponse) {
+            if (!playbackEvents.mayControl(sessionKey)) {
+                Log.i(TAG, "Ignoring FCUP error from non-controlling session id=$reqId")
+                return true
+            }
             if (!fcupRequests.complete(reqId, respUrl, null, senderStatus, ::repeatFcupRequest)) {
                 Log.i(TAG, "Ignoring unmatched FCUP error id=$reqId")
             }
@@ -512,6 +561,10 @@ class AirPlayDirectHttpServer(
             else -> null
         }
         if (rawBytes == null && !identifiedFcupResponse) return false
+        if (!playbackEvents.mayControl(sessionKey)) {
+            Log.i(TAG, "Ignoring FCUP response from non-controlling session id=$reqId")
+            return true
+        }
 
         val dataBytes = rawBytes?.let { decodeFcupPayload(it, MAX_BODY_BYTES) }
 
@@ -794,10 +847,15 @@ class AirPlayDirectHttpServer(
                 }
                 if (AirPlayHttpRequestParser.isPlaylistRemoval(bodyBytes)) {
                     // The sender follows with /stop or a new /play when playback itself changes.
-                    synchronized(playbackEvents) { endedItem = null }
+                    synchronized(playbackEvents) {
+                        if (ownsEndedItem(sessionKey)) {
+                            endedItem = null
+                            endedItemOwner = null
+                        }
+                    }
                     Log.i(TAG, "-> /action playlistRemove 200 OK")
                     writeResponse(output, 200, "OK")
-                } else if (handleFcupResponsePlist(bodyBytes)) {
+                } else if (handleFcupResponsePlist(bodyBytes, sessionKey)) {
                     writeResponse(output, 200, "OK")
                 } else {
                     val parsed = AirPlayHttpRequestParser.parsePlayBody(bodyBytes)
@@ -856,7 +914,7 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 403, "Forbidden")
                     return
                 }
-                forgetEndedItem()
+                forgetEndedItem(sessionKey)
                 playbackEvents.control(sessionKey, stop = true) { id ->
                     Log.i(PLAYBACK_DIAGNOSTICS_TAG, "route=direct id=$id event=sender_stop")
                     audioTakeover.onVideoEnded()
@@ -893,7 +951,7 @@ class AirPlayDirectHttpServer(
                     writeResponse(output, 403, "Forbidden")
                     return
                 }
-                if (!handleFcupResponsePlist(bodyBytes)) {
+                if (!handleFcupResponsePlist(bodyBytes, sessionKey)) {
                     val parsed = AirPlayHttpRequestParser.parsePlayBody(bodyBytes)
                     if (parsed != null && startDirectPlayback(sessionKey, parsed, explicit = false)) {
                         Log.i(TAG, "-> PUT /setProperty started direct video")

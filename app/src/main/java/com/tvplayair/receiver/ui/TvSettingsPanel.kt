@@ -39,6 +39,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -259,7 +263,12 @@ private fun SettingsRow(item: SettingsItem, first: Boolean, last: Boolean, modif
         selected = false,
         onClick = item.onClick,
         headlineContent = { Text(stringResource(item.title), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
+        modifier = modifier.fillMaxWidth().semantics {
+            item.checked?.let {
+                role = Role.Switch
+                toggleableState = ToggleableState(it)
+            }
+        }.onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
             val direction = when (event.key) {
                 Key.DirectionLeft -> -1
                 Key.DirectionRight -> 1
@@ -270,7 +279,7 @@ private fun SettingsRow(item: SettingsItem, first: Boolean, last: Boolean, modif
             true
         },
         supportingContent = item.detail?.let {
-            { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            { Text(it, maxLines = if (focused) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis) }
         },
         leadingContent = {
             if (focused) IconBadge(item.icon, scheme.onPrimary, scheme.primary, 40.dp)

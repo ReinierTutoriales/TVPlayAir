@@ -27,15 +27,21 @@ check_receiver() {
   local stage=$1
   wait_for_receiver "${2:-10}"
   report $? "$stage: the AirPlay port answers"
-  adb shell dumpsys activity services "$package/.session.SessionService" | grep -q "isForeground=true"
+  adb shell dumpsys activity services "$package/.session.SessionService" | grep "isForeground=true" > /dev/null
   report $? "$stage: the receiver is a foreground service"
 }
 
 # Plays "music" and checks which part of the app takes it.
 audio_starts() { adb logcat -d | grep -c "OboeAudioConsumer.*start(gen="; }
 
+resumed_activity() {
+  adb shell dumpsys activity activities | grep -iE "topResumedActivity|mResumedActivity" | awk 'NR == 1 { print }'
+}
+
 app_on_screen() {
-  adb shell dumpsys activity activities | grep -m1 -iE "topResumedActivity|mResumedActivity" | grep -q "$package/"
+  local resumed
+  resumed=$(adb shell dumpsys activity activities | grep -iE "topResumedActivity|mResumedActivity")
+  printf '%s\n' "$resumed" | awk -v pkg="$package/" 'NR == 1 { exit ($0 ~ pkg ? 0 : 1) }'
 }
 
 start_music() {
@@ -69,16 +75,16 @@ check_receiver "open" 60
 first_pid=$(session_pid)
 for service in _airplay _raop; do
   for _ in $(seq 15); do
-    adb logcat -d -s MdnsAdvertiser | grep -q "Confirmed $service._tcp" && break
+    adb logcat -d -s MdnsAdvertiser | grep "Confirmed $service._tcp" > /dev/null && break
     sleep 2
   done
-  adb logcat -d -s MdnsAdvertiser | grep -q "Confirmed $service._tcp"
+  adb logcat -d -s MdnsAdvertiser | grep "Confirmed $service._tcp" > /dev/null
   report $? "open: the TV sees its own $service service on the network"
 done
 # Close the questions about battery use and opening over other apps.
 for _ in 1 2 3; do
   sleep 3
-  adb shell dumpsys activity activities | grep -m1 -iE "topResumedActivity|mResumedActivity"
+  resumed_activity
   app_on_screen && break
   adb shell input keyevent KEYCODE_BACK
 done
@@ -144,7 +150,7 @@ for stage in minimized closed; do
   wait "$music"
 done
 
-awake() { adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
+awake() { adb shell dumpsys power | grep "mWakefulness=Awake" > /dev/null; }
 adb shell input keyevent KEYCODE_HOME
 sleep 12
 adb shell input keyevent KEYCODE_SLEEP

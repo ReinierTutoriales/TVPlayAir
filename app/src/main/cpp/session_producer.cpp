@@ -10,7 +10,8 @@
 #include <vector>
 
 namespace {
-std::mutex gVideoProducerMutex;
+constexpr jint kMaxAlacPacketBytes = 64 * 1024;
+constexpr size_t kAlacInputPaddingBytes = 8;
 std::mutex gAlacMutex;
 tvplayair::SessionProducer gSessionProducer;
 std::unique_ptr<ALACDecoder> gAlacDecoder;
@@ -36,7 +37,7 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeWriteVideoFrame(
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
     if (!src || capacity < size) return -1;
 
-    std::lock_guard<std::mutex> lock(gVideoProducerMutex);
+    std::lock_guard<std::mutex> lock(tvplayair::producerVideoMutex());
     const tvplayair::RingResult res = gSessionProducer.writeVideoFrame(
         tvplayair::producerVideoRing(),
         static_cast<uint64_t>(ptsUs),
@@ -83,6 +84,7 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeWriteAudioPcm(
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
     if (!src || capacity < byteCount) return 0;
 
+    std::lock_guard<std::mutex> lock(tvplayair::producerAudioMutex());
     return static_cast<jint>(gSessionProducer.writeAudioPcm(
         tvplayair::producerAudioRing(),
         src,
@@ -93,6 +95,7 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeWriteAudioPcm(
 JNIEXPORT jint JNICALL
 Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeGetAudioRingFillPercent(
     JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(tvplayair::producerAudioMutex());
     return static_cast<jint>(tvplayair::producerAudioRing().fillPercent());
 }
 
@@ -136,7 +139,7 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeDecodeAlacToPcm(
     jint offset,
     jint length,
     jshortArray outPcmShorts) {
-    if (!alacPacket || !outPcmShorts || offset < 0 || length <= 0) return 0;
+    if (!alacPacket || !outPcmShorts || offset < 0 || length <= 0 || length > kMaxAlacPacketBytes) return 0;
     const jsize packetLen = env->GetArrayLength(alacPacket);
     const jsize outCapShorts = env->GetArrayLength(outPcmShorts);
     if (offset > packetLen || length > packetLen - offset || outCapShorts < 2) return 0;
@@ -148,19 +151,19 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeDecodeAlacToPcm(
         gAlacFramesPerPacket,
         static_cast<uint32_t>(outCapShorts / 2));
 
-    jbyte* inBytes = env->GetByteArrayElements(alacPacket, nullptr);
-    if (!inBytes) return 0;
-    jshort* outShorts = env->GetShortArrayElements(outPcmShorts, nullptr);
-    if (!outShorts) {
-        env->ReleaseByteArrayElements(alacPacket, inBytes, JNI_ABORT);
+    // ALAC bit-readers look up to 5 bytes ahead; keep trailing zero bytes beyond length.
+    std::vector<uint8_t> padded(static_cast<size_t>(length) + kAlacInputPaddingBytes, 0);
+    env->GetByteArrayRegion(
+        alacPacket, offset, length, reinterpret_cast<jbyte*>(padded.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
         return 0;
     }
+    jshort* outShorts = env->GetShortArrayElements(outPcmShorts, nullptr);
+    if (!outShorts) return 0;
 
     BitBuffer bits{};
-    BitBufferInit(
-        &bits,
-        reinterpret_cast<uint8_t*>(inBytes + offset),
-        static_cast<uint32_t>(length));
+    BitBufferInit(&bits, padded.data(), static_cast<uint32_t>(length));
     uint32_t outFrames = 0;
     const int32_t status = gAlacDecoder->Decode(
         &bits,
@@ -170,7 +173,6 @@ Java_com_tvplayair_receiver_session_NativeSharedMemory_nativeDecodeAlacToPcm(
         &outFrames);
 
     env->ReleaseShortArrayElements(outPcmShorts, outShorts, 0);
-    env->ReleaseByteArrayElements(alacPacket, inBytes, JNI_ABORT);
     return (status == ALAC_noErr && outFrames <= maxFrames) ? static_cast<jint>(outFrames) : 0;
 }
 

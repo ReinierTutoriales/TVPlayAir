@@ -98,6 +98,7 @@ internal fun initialDirectPositionMs(startPosition: Double, durationMs: Long): L
 
 interface SurfaceLayerController {
     fun hasMirrorSurface(): Boolean
+    fun hasDirectSurface(): Boolean = true
     fun coverMirrorSurface()
     fun revealMirrorSurface()
     fun showMirrorSurface()
@@ -212,6 +213,9 @@ class VideoPresentationCoordinator(
             // A failed replacement must not leave an old direct stream visible.
             restoreAfterDirect()
             return false
+        }
+        if (state == PresentationState.SWITCHING_TO_DIRECT && !surfaceController.hasDirectSurface()) {
+            state = PresentationState.DIRECT_WITHOUT_SURFACE
         }
         return true
     }

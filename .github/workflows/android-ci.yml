@@ -131,8 +131,11 @@ jobs:
       - name: Check that the receiver stays available without its screen
         if: matrix.api >= 31
         run: bash scripts/check_background_availability.sh app-debug.apk
+      - name: Navigate the TV menu with a remote
+        if: matrix.api == 24 || matrix.api == 34
+        run: python3 scripts/check_tv_menu.py
       - name: Upload the music screens
-        if: always() && matrix.api >= 31
+        if: always() && (matrix.api >= 31 || matrix.api == 24)
         uses: actions/upload-artifact@v7.0.2
         with:
           name: music-screens-api-${{ matrix.api }}

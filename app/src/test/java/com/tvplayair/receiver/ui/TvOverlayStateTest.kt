@@ -6,6 +6,7 @@ import com.tvplayair.receiver.R
 import com.tvplayair.receiver.session.ReceiverAvailability
 import com.tvplayair.receiver.audio.OboeAudioConsumer
 import com.tvplayair.receiver.session.RaopNowPlaying
+import com.tvplayair.receiver.session.RaopProgress
 import com.tvplayair.receiver.session.RaopTrack
 import com.tvplayair.receiver.video.DirectPlaybackTelemetry
 import com.tvplayair.receiver.video.PresentationState
@@ -16,6 +17,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvOverlayStateTest {
+    @Test
+    fun delayedPermissionPromptCannotCoverSettingsOrProjectionHome() {
+        val home = TvOverlayState()
+        assertTrue(home.canPromptForAccess)
+        assertFalse(home.copy(visible = true).canPromptForAccess)
+        assertFalse(home.copy(projectionHome = true).canPromptForAccess)
+        assertFalse(home.copy(audioGeneration = 3).canPromptForAccess)
+    }
 
     @Test
     fun autoOpenRequiresCurrentOverlayAccessEvenWhenPreviouslyEnabled() {
@@ -285,5 +294,60 @@ class TvOverlayStateTest {
             .withPresentation(PresentationState.MIRROR_PREPARING)
         assertNull(mirroring.hold)
         assertEquals("video", mirroring.withPresentation(PresentationState.MIRROR_ACTIVE).screen)
+    }
+
+    @Test
+    fun recoveringPresentationClearsHeldMedia() {
+        val held = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withVideoHeld().withPresentation(PresentationState.IDLE)
+        val recovering = held.withPresentation(PresentationState.RECOVERING)
+        assertNull(recovering.hold)
+        assertTrue(recovering.showHome)
+    }
+
+    @Test
+    fun holdingAudioOnlyDirectVideoFreezesPlaybackAndSeekControls() {
+        val playing = DirectPlaybackTelemetry(
+            durationSec = 180.0,
+            positionSec = 42.0,
+            rate = 1f,
+            isPlaying = true,
+            isBuffering = false,
+            playWhenReady = true,
+            canSeek = true,
+            title = "Live Podcast",
+            audioOnly = true
+        )
+        val held = TvOverlayState(presentationState = PresentationState.DIRECT_ACTIVE)
+            .withDirectTelemetry(playing)
+            .withVideoHeld()
+            .withPresentation(PresentationState.IDLE)
+        val audio = held.visibleDirectAudio
+        assertEquals("Live Podcast", audio?.title)
+        assertEquals(false, audio?.isPlaying)
+        assertEquals(false, audio?.isBuffering)
+        assertEquals(false, audio?.playWhenReady)
+        assertEquals(false, audio?.canSeek)
+        assertEquals(0f, audio?.rate)
+    }
+
+    @Test
+    fun delayedNowPlayingMetadataDoesNotAppearWithoutAnActiveAudioStream() {
+        val progress = RaopProgress(10_000L, 180_000L, 1_000L, running = true)
+        val song = RaopNowPlaying(
+            track = RaopTrack("Delayed", "Artist", null),
+            artwork = byteArrayOf(1),
+            progress = progress
+        )
+        val standby = TvOverlayState().withNowPlaying(song)
+        assertNull(standby.nowPlaying)
+        assertTrue(standby.showHome)
+
+        val heldAudio = TvOverlayState().withAudioStreamStarted(1)
+            .withNowPlaying(song, 1)
+            .withAudioHeld(2_000L)
+        assertEquals(false, heldAudio.nowPlaying?.progress?.running)
+        val lateUpdate = heldAudio.withNowPlaying(song)
+        assertEquals(false, lateUpdate.nowPlaying?.progress?.running)
     }
 }

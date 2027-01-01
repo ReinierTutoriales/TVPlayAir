@@ -353,7 +353,9 @@ class VideoPresentationCoordinatorTest {
         private val events: MutableList<String>
     ) : SurfaceLayerController {
         var mirrorSurfaceAvailable = true
+        var directSurfaceAvailable = true
         override fun hasMirrorSurface(): Boolean = mirrorSurfaceAvailable
+        override fun hasDirectSurface(): Boolean = directSurfaceAvailable
 
         override fun coverMirrorSurface() {
             events += "surface.coverMirror"
@@ -781,5 +783,25 @@ class VideoPresentationCoordinatorTest {
         assertTrue(coordinator.finishDirectPlayback(-1))
         assertEquals(PresentationState.MIRROR_PREPARING, coordinator.state)
         assertEquals(1, events.count { it == "mirror.start" })
+    }
+
+    @Test
+    fun directVideoEntersDirectWithoutSurfaceUntilDirectSurfaceIsCreated() {
+        val events = mutableListOf<String>()
+        val surfaces = FakeSurfaceController(events).apply { directSurfaceAvailable = false }
+        val coordinator = VideoPresentationCoordinator(
+            FakeMirrorEngine(events), FakeDirectEngine(events),
+            FakeAudioController(events), surfaces
+        )
+        val video = DirectPlaybackStart("https://example.com/movie.mp4", 0.0, playbackId = 12)
+        assertTrue(coordinator.switchToDirectVideo(video))
+        assertEquals(PresentationState.DIRECT_WITHOUT_SURFACE, coordinator.state)
+        assertTrue(events.any { it.startsWith("direct.prepareAndPlay") })
+
+        surfaces.directSurfaceAvailable = true
+        assertTrue(coordinator.onDirectSurfaceCreated())
+        assertEquals(PresentationState.SWITCHING_TO_DIRECT, coordinator.state)
+        assertTrue(coordinator.onDirectMediaReady(12))
+        assertEquals(PresentationState.DIRECT_ACTIVE, coordinator.state)
     }
 }

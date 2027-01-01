@@ -199,7 +199,15 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 	int32_t             status;
 	
 	RequireAction( (bits != nil) && (sampleBuffer != nil) && (outNumSamples != nil), return kALAC_ParamError; );
-	RequireAction( numChannels > 0, return kALAC_ParamError; );
+	RequireAction( numChannels > 0 && numSamples > 0, return kALAC_ParamError; );
+
+	const uint32_t maxSamples = (numSamples < mConfig.frameLength) ? numSamples : mConfig.frameLength;
+	const auto hasBits = [](const BitBuffer *b, uint64_t need) -> bool {
+		if (b->cur > b->end) return false;
+		const uint64_t bytesLeft = static_cast<uint64_t>(b->end - b->cur);
+		const uint64_t bitsLeft = bytesLeft * 8u;
+		return bitsLeft >= b->bitIndex && (bitsLeft - b->bitIndex) >= need;
+	};
 
 	mActiveElements = 0;
 	channelIndex	= 0;
@@ -207,6 +215,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 	samples = (int16_t *) sampleBuffer;
 
 	status = ALAC_noErr;
+	numSamples = maxSamples;
 	*outNumSamples = numSamples;
 
 	while ( status == ALAC_noErr )
@@ -225,6 +234,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 			case ID_LFE:
 			{
 				// mono/LFE channel
+				RequireAction( hasBits( bits, 20 ), status = kALAC_ParamError; goto Exit; );
 				elementInstanceTag = BitBufferReadSmall( bits, 4 );
 				mActiveElements |= (1u << elementInstanceTag);
 
@@ -249,13 +259,16 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				// check for partial frame to override requested numSamples
 				if ( partialFrame != 0 )
 				{
+					RequireAction( hasBits( bits, 32 ), status = kALAC_ParamError; goto Exit; );
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					RequireAction( numSamples > 0 && numSamples <= maxSamples, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )
 				{
 					// compressed frame, read rest of parameters
+					RequireAction( hasBits( bits, 32 ), status = kALAC_ParamError; goto Exit; );
 					mixBits	= (uint8_t) BitBufferRead( bits, 8 );
 					mixRes	= (int8_t) BitBufferRead( bits, 8 );
 					//Assert( (mixBits == 0) && (mixRes == 0) );		// no mixing for mono
@@ -268,12 +281,14 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					pbFactorU	= headerByte >> 5;
 					numU		= headerByte & 0x1fu;
 
+					RequireAction( hasBits( bits, static_cast<uint64_t>(numU) * 16u ), status = kALAC_ParamError; goto Exit; );
 					for ( i = 0; i < numU; i++ )
 						coefsU[i] = (int16_t) BitBufferRead( bits, 16 );
 					
 					// if shift active, skip the the shift buffer but remember where it starts
 					if ( bytesShifted != 0 )
 					{
+						RequireAction( hasBits( bits, static_cast<uint64_t>(bytesShifted) * 8u * numSamples ), status = kALAC_ParamError; goto Exit; );
 						shiftBits = *bits;
 						BitBufferAdvance( bits, (bytesShifted * 8) * numSamples ); 
 					}
@@ -297,6 +312,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				else
 				{
 					//Assert( bytesShifted == 0 );
+					RequireAction( hasBits( bits, static_cast<uint64_t>(chanBits) * numSamples ), status = kALAC_ParamError; goto Exit; );
 
 					// uncompressed frame, copy data into the mix buffer to use common output code
 					shift = 32 - chanBits;
@@ -376,6 +392,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					goto NoMoreChannels;
 
 				// stereo channel pair
+				RequireAction( hasBits( bits, 20 ), status = kALAC_ParamError; goto Exit; );
 				elementInstanceTag = BitBufferReadSmall( bits, 4 );
 				mActiveElements |= (1u << elementInstanceTag);
 
@@ -400,13 +417,16 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				// check for partial frame length to override requested numSamples
 				if ( partialFrame != 0 )
 				{
+					RequireAction( hasBits( bits, 32 ), status = kALAC_ParamError; goto Exit; );
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					RequireAction( numSamples > 0 && numSamples <= maxSamples, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )
 				{
 					// compressed frame, read rest of parameters
+					RequireAction( hasBits( bits, 32 ), status = kALAC_ParamError; goto Exit; );
 					mixBits		= (uint8_t) BitBufferRead( bits, 8 );
 					mixRes		= (int8_t) BitBufferRead( bits, 8 );
 
@@ -417,6 +437,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					headerByte	= (uint8_t) BitBufferRead( bits, 8 );
 					pbFactorU	= headerByte >> 5;
 					numU		= headerByte & 0x1fu;
+					RequireAction( hasBits( bits, static_cast<uint64_t>(numU) * 16u + 16u ), status = kALAC_ParamError; goto Exit; );
 					for ( i = 0; i < numU; i++ )
 						coefsU[i] = (int16_t) BitBufferRead( bits, 16 );
 
@@ -427,12 +448,14 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					headerByte	= (uint8_t) BitBufferRead( bits, 8 );
 					pbFactorV	= headerByte >> 5;
 					numV		= headerByte & 0x1fu;
+					RequireAction( hasBits( bits, static_cast<uint64_t>(numV) * 16u ), status = kALAC_ParamError; goto Exit; );
 					for ( i = 0; i < numV; i++ )
 						coefsV[i] = (int16_t) BitBufferRead( bits, 16 );
 
 					// if shift active, skip the interleaved shifted values but remember where they start
 					if ( bytesShifted != 0 )
 					{
+						RequireAction( hasBits( bits, static_cast<uint64_t>(bytesShifted) * 16u * numSamples ), status = kALAC_ParamError; goto Exit; );
 						shiftBits = *bits;
 						BitBufferAdvance( bits, (bytesShifted * 8) * 2 * numSamples );
 					}
@@ -475,6 +498,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// uncompressed frame, copy data into the mix buffers to use common output code
 					chanBits = mConfig.bitDepth;
+					RequireAction( hasBits( bits, static_cast<uint64_t>(chanBits) * 2u * numSamples ), status = kALAC_ParamError; goto Exit; );
 					shift = 32 - chanBits;
 					if ( chanBits <= 16 )
 					{

@@ -391,7 +391,7 @@ class MirrorDecoder(
             }
         }
 
-        while (run.running.get()) {
+        fun handleSurfaceChange() {
             run.surfaceChange.getAndSet(null)?.let { change ->
                 try {
                     changeSurface(change)
@@ -399,6 +399,10 @@ class MirrorDecoder(
                     change.done.countDown()
                 }
             }
+        }
+
+        while (run.running.get()) {
+            handleSurfaceChange()
             if (!run.withoutScreen && outputWatchdog.recoveryExpired()) {
                 Log.w(PLAYBACK_DIAGNOSTICS_TAG,
                     "route=mirror_decoder generation=$generation event=recovery_timeout")
@@ -520,13 +524,18 @@ class MirrorDecoder(
                     }
                 }
                 val waitingSinceMs = SystemClock.elapsedRealtime()
-                while (run.running.get() &&
+                while (run.running.get() && activeCodec === currentCodec &&
                     SystemClock.elapsedRealtime() - waitingSinceMs < INPUT_STALL_MS
                 ) {
+                    if (run.surfaceChange.get() != null) {
+                        handleSurfaceChange()
+                        if (activeCodec !== currentCodec) break
+                    }
                     inputIndex = currentCodec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) break
                     drainOutputBuffers(run, currentCodec, bufferInfo, frameClock, outputWatchdog, inDecoder)
                 }
+                if (activeCodec !== currentCodec) continue
                 if (inputIndex < 0) {
                     if (run.running.get()) recover(currentCodec, "input_stall")
                     continue
